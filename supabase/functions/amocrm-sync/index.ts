@@ -131,7 +131,7 @@ async function loadContext(db: SupabaseClient, get: ReturnType<typeof amoClient>
     db.from('demand_sources').select('id, name, brand_id').then((r) => r.data ?? []),
     db.auth.admin.listUsers({ perPage: 1000 }).then((r) => r.data?.users ?? []),
     get('users', { limit: 250 }).then((r) => r?._embedded?.users ?? []),
-    db.from('profiles').select('id, full_name').then((r) => r.data ?? []),
+    db.from('profiles').select('id, full_name, email_aliases').then((r) => r.data ?? []),
     (async () => {
       const out: any[] = []
       for (let page = 1; page < 10; page++) {
@@ -169,6 +169,8 @@ async function loadContext(db: SupabaseClient, get: ReturnType<typeof amoClient>
   const profileByName = new Map<string, string>()
   for (const p of profiles) if (p.full_name) profileByName.set(norm(p.full_name), p.id)
   const profileByEmail = new Map(authUsers.map((u: any) => [norm(u.email), u.id]))
+  // Прежние email (сменили в хабе или удалили пользователя) — чтобы сделки не теряли менеджера.
+  for (const p of profiles) for (const e of p.email_aliases ?? []) if (!profileByEmail.has(norm(e))) profileByEmail.set(norm(e), p.id)
   const profileOfAmo = new Map<number, string>()
   for (const u of amoUsers) {
     const id = profileByEmail.get(norm(u.email))

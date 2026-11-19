@@ -1,8 +1,19 @@
 import { useState, useEffect, useCallback } from 'react'
 import DataTable from '../common/DataTable'
+import ConfirmDialog from '../common/ConfirmDialog'
 import { useSession } from '../../context/SessionContext'
 import { useToast } from '../common/Toast'
-import { listProfiles, setActive, updateProfile, listProfileBranches, setProfileBranches, createUser } from '../../lib/api/profiles'
+import {
+  listProfiles,
+  setActive,
+  updateProfile,
+  listProfileBranches,
+  setProfileBranches,
+  createUser,
+  updateUserLogin,
+  deleteUser,
+  listUserEmails,
+} from '../../lib/api/profiles'
 import { listRoles } from '../../lib/api/roles'
 import { listRef } from '../../lib/api/references'
 
@@ -37,11 +48,15 @@ export default function Users() {
   const [editBranches, setEditBranches] = useState([])
   const [creating, setCreating] = useState(null) // new-user form state or null
   const [newErr, setNewErr] = useState(null)
-  const [invite, setInvite] = useState(null) // текст приглашения после создания
+  const [invite, setInvite] = useState(null) // текст приглашения после создания / смены пароля
   const [busy, setBusy] = useState(false)
+  const [emails, setEmails] = useState(new Map())
+  const [editErr, setEditErr] = useState(null)
+  const [confirm, setConfirm] = useState(null)
 
   const load = useCallback(async () => {
-    const [p, r, b] = await Promise.all([listProfiles(), listRoles(), listRef('branches')])
+    const [p, r, b, e] = await Promise.all([listProfiles(), listRoles(), listRef('branches'), listUserEmails()])
+    setEmails(e)
     setProfiles(p)
     setRoles(r)
     setBranches(b)
@@ -51,17 +66,57 @@ export default function Users() {
   }, [load])
 
   const openEdit = async (row) => {
-    setEditing(row)
+    setEditErr(null)
+    setEditing({ ...row, email: emails.get(row.id)?.email ?? '', password: '' })
     setEditBranches(await listProfileBranches(row.id))
   }
 
   const saveEdit = async () => {
-    await updateProfile(editing.id, { role_id: editing.role?.id ?? editing.role_id ?? null, full_name: editing.full_name }, actorId)
-    await setProfileBranches(editing.id, editBranches, actorId)
-    setEditing(null)
-    await load()
-    toast.show({ message: 'Сохранено.' })
+    setEditErr(null)
+    const email = (editing.email || '').trim()
+    const oldEmail = emails.get(editing.id)?.email ?? ''
+    if (editing.password && editing.password.length < 8) {
+      setEditErr('Пароль не короче 8 символов (или оставьте пустым).')
+      return
+    }
+    setBusy(true)
+    try {
+      const emailChanged = email && email.toLowerCase() !== oldEmail.toLowerCase()
+      if (emailChanged || editing.password) {
+        await updateUserLogin(editing.id, { email: emailChanged ? email : undefined, password: editing.password || undefined })
+      }
+      await updateProfile(editing.id, { role_id: editing.role?.id ?? editing.role_id ?? null, full_name: editing.full_name }, actorId)
+      await setProfileBranches(editing.id, editBranches, actorId)
+      if (editing.password) {
+        const roleName = roles.find((r) => r.id === (editing.role?.id ?? editing.role_id))?.name ?? ''
+        setInvite(inviteText({ origin: window.location.origin, email: email || oldEmail, password: editing.password, name: (editing.full_name || '').trim(), roleName }))
+      }
+      setEditing(null)
+      await load()
+      toast.show({ message: 'Сохранено.' })
+    } catch (e) {
+      setEditErr(e.message)
+    } finally {
+      setBusy(false)
+    }
   }
+
+  const askDelete = (row) =>
+    setConfirm({
+      title: `Удалить пользователя «${row.full_name || emails.get(row.id)?.email || '—'}»?`,
+      message:
+        'Вход будет закрыт, email освободится — его можно будет выдать заново. Если у человека есть история (сделки, планы, изменения), она останется в отчётах под его именем, а из списка пользователей он пропадёт. Вернуть удалённого нельзя — только создать заново.',
+      onConfirm: async () => {
+        setConfirm(null)
+        try {
+          const r = await deleteUser(row.id)
+          await load()
+          toast.show({ message: r?.mode === 'full' ? 'Пользователь удалён.' : 'Пользователь удалён, его история в отчётах сохранена.' })
+        } catch (e) {
+          toast.show({ message: e.message })
+        }
+      },
+    })
 
   const toggle = async (row) => {
     await setActive(row.id, !row.is_active, actorId)
@@ -97,6 +152,7 @@ export default function Users() {
 
   const columns = [
     { key: 'full_name', label: 'Имя', render: (r) => r.full_name || '—' },
+    { key: 'email', label: 'Email', render: (r) => emails.get(r.id)?.email ?? '—' },
     { key: 'role', label: 'Роль', render: (r) => r.role?.name ?? '—' },
     { key: 'is_active', label: 'Статус', render: (r) => (r.is_active ? 'Активен' : 'Отключён') },
   ]
@@ -105,7 +161,7 @@ export default function Users() {
     <div className="crud">
       <div className="crud__toolbar">
         <p style={{ color: 'var(--ink-400)', fontSize: 13, margin: 0 }}>
-          Создавайте пользователей прямо здесь. Отключённый пользователь не удаляется — его записи сохраняются.
+          Создавайте пользователей прямо здесь. «Отключить» — временно закрыть вход; «Удалить» — убрать человека совсем (его сделки и планы в отчётах останутся).
         </p>
         <button className="btn btn--primary" style={{ marginLeft: 'auto' }} onClick={() => { setCreating({ ...EMPTY_NEW }); setNewErr(null) }}>
           + Пользователь
@@ -118,11 +174,16 @@ export default function Users() {
         actions={(row) => (
           <>
             <button className="crud__link" onClick={() => openEdit(row)}>
-              Роль/филиалы
+              Изменить
             </button>
             <button className="crud__link" onClick={() => toggle(row)}>
               {row.is_active ? 'Отключить' : 'Включить'}
             </button>
+            {row.id !== actorId && (
+              <button className="crud__link crud__link--danger" onClick={() => askDelete(row)}>
+                Удалить
+              </button>
+            )}
           </>
         )}
       />
@@ -187,7 +248,7 @@ export default function Users() {
       )}
 
       {editing && (
-        <div className="confirm__backdrop" onClick={() => setEditing(null)}>
+        <div className="confirm__backdrop" onClick={() => !busy && setEditing(null)}>
           <div className="confirm" onClick={(e) => e.stopPropagation()}>
             <h3 className="confirm__title">{editing.full_name || 'Пользователь'}</h3>
             <div className="field">
@@ -197,6 +258,19 @@ export default function Users() {
                 value={editing.full_name || ''}
                 onChange={(e) => setEditing((s) => ({ ...s, full_name: e.target.value }))}
               />
+            </div>
+            <div className="field">
+              <label>Email (логин)</label>
+              <input className="input" type="email" value={editing.email} onChange={(e) => setEditing((s) => ({ ...s, email: e.target.value }))} />
+            </div>
+            <div className="field">
+              <label>Новый пароль (пусто — не менять)</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" type="text" value={editing.password} onChange={(e) => setEditing((s) => ({ ...s, password: e.target.value }))} />
+                <button type="button" className="btn" onClick={() => setEditing((s) => ({ ...s, password: makePassword() }))}>
+                  Сгенерировать
+                </button>
+              </div>
             </div>
             <div className="field">
               <label>Роль</label>
@@ -230,12 +304,13 @@ export default function Users() {
                 ))}
               </div>
             </div>
+            {editErr && <p className="form-error">{editErr}</p>}
             <div className="confirm__actions">
-              <button className="btn btn--ghost" onClick={() => setEditing(null)}>
+              <button className="btn btn--ghost" onClick={() => setEditing(null)} disabled={busy}>
                 Отмена
               </button>
-              <button className="btn btn--primary" onClick={saveEdit}>
-                Сохранить
+              <button className="btn btn--primary" onClick={saveEdit} disabled={busy}>
+                {busy ? 'Сохраняем…' : 'Сохранить'}
               </button>
             </div>
           </div>
@@ -244,7 +319,7 @@ export default function Users() {
       {invite && (
         <div className="confirm__backdrop" onClick={() => setInvite(null)}>
           <div className="confirm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="confirm__title">Отправьте приглашение</h3>
+            <h3 className="confirm__title">Отправьте доступ</h3>
             <p style={{ color: 'var(--ink-400)', fontSize: 13, margin: '0 0 8px' }}>
               Пароль показывается только сейчас. Скопируйте и отправьте человеку лично (WhatsApp, Telegram).
             </p>
@@ -270,6 +345,15 @@ export default function Users() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm?.title}
+        message={confirm?.message}
+        confirmLabel="Удалить"
+        danger
+        onConfirm={confirm?.onConfirm}
+        onCancel={() => setConfirm(null)}
+      />
     </div>
   )
 }

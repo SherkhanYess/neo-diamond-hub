@@ -1,17 +1,14 @@
 import { supabase } from '../supabaseClient'
 import { logChange } from './audit'
 
-// Create a user via the create-user edge function (server-side admin).
-export async function createUser({ email, full_name, password, role_id, branch_ids }) {
-  const { data, error } = await supabase.functions.invoke('create-user', {
-    body: { email, full_name, password, role_id, branch_ids },
-  })
+// Edge function call: the server message comes back in error.context.
+async function invoke(name, body, fallback) {
+  const { data, error } = await supabase.functions.invoke(name, { body })
   if (error) {
-    // Edge errors carry the server message in context.
-    let msg = 'Не удалось создать пользователя'
+    let msg = fallback
     try {
-      const body = await error.context?.json?.()
-      if (body?.error) msg = body.error
+      const b = await error.context?.json?.()
+      if (b?.error) msg = b.error
     } catch {
       /* ignore */
     }
@@ -21,10 +18,33 @@ export async function createUser({ email, full_name, password, role_id, branch_i
   return data
 }
 
+// Create a user via the create-user edge function (server-side admin).
+export function createUser({ email, full_name, password, role_id, branch_ids }) {
+  return invoke('create-user', { email, full_name, password, role_id, branch_ids }, 'Не удалось создать пользователя')
+}
+
+/** Сменить email и/или пароль (manage-user). */
+export function updateUserLogin(id, { email, password }) {
+  return invoke('manage-user', { action: 'update', id, email, password }, 'Не удалось сохранить email или пароль')
+}
+
+/** Удалить пользователя: { mode: 'full' } — стёрт, 'history' — вход закрыт, история осталась. */
+export function deleteUser(id) {
+  return invoke('manage-user', { action: 'delete', id }, 'Не удалось удалить пользователя')
+}
+
+/** id → { email, last_sign_in_at } (только для права «Настройки»). */
+export async function listUserEmails() {
+  const { data, error } = await supabase.rpc('admin_user_emails')
+  if (error) return new Map()
+  return new Map((data ?? []).map((r) => [r.id, r]))
+}
+
 export async function listProfiles() {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, full_name, is_active, role:roles(id, name)')
+    .select('id, full_name, is_active, role:roles(id, name, is_system)')
+    .is('deleted_at', null)
     .order('created_at', { ascending: true })
   if (error) throw error
   return data ?? []

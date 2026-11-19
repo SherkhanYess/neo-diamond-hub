@@ -113,3 +113,20 @@ export async function isReferenceInUse(table, id) {
   }
   return false
 }
+
+// Сколько раз строка справочника используется: { 'deals.client_task_id': 291, ... }.
+export async function referenceCounts(table, id) {
+  const out = {}
+  for (const [depTable, col] of DEPENDENCIES[table] || []) {
+    const { count, error } = await supabase.from(depTable).select('*', { count: 'exact', head: true }).eq(col, id)
+    out[depTable] = (out[depTable] ?? 0) + (error ? 0 : count ?? 0)
+  }
+  return out
+}
+
+/** Удалить клиентскую задачу, перенеся сделки и строки планов в другую (null — без задачи). */
+export async function deleteClientTask(id, targetId) {
+  const { data, error } = await supabase.rpc('delete_client_task', { p_id: id, p_target: targetId || null })
+  if (error) throw error
+  return data
+}

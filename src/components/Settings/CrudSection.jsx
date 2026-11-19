@@ -13,6 +13,8 @@ import {
   unarchiveRef,
   deleteRef,
   isReferenceInUse,
+  referenceCounts,
+  deleteClientTask,
   BRAND_SCOPED,
 } from '../../lib/api/references'
 import { validateUniqueName } from '../../lib/referenceRules'
@@ -40,6 +42,7 @@ export default function CrudSection({ config, onChanged }) {
   const [form, setForm] = useState({})
   const [error, setError] = useState(null)
   const [confirm, setConfirm] = useState(null)
+  const [moving, setMoving] = useState(null) // { row, counts, target, busy, error } — удаление с переносом
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(async () => {
@@ -177,7 +180,9 @@ export default function CrudSection({ config, onChanged }) {
 
   const doDelete = async (row) => {
     try {
-      await deleteRef(config.table, row.id, actorId)
+      // Задачи — через delete_client_task: заодно убирает задачу из связки amoCRM.
+      if (config.moveOnDelete) await deleteClientTask(row.id, null)
+      else await deleteRef(config.table, row.id, actorId)
       await reloadAll()
       toast.show({ message: `«${rowLabel(row)}» удалён.` })
     } catch {
@@ -193,6 +198,10 @@ export default function CrudSection({ config, onChanged }) {
       inUse = await isReferenceInUse(config.table, row.id)
     } catch {
       inUse = true // on doubt, don't offer a hard delete
+    }
+    if (inUse && config.moveOnDelete) {
+      setMoving({ row, counts: await referenceCounts(config.table, row.id).catch(() => ({})), target: '', busy: false, error: null })
+      return
     }
     if (!inUse) {
       setConfirm({
@@ -218,6 +227,20 @@ export default function CrudSection({ config, onChanged }) {
       })
     }
   }
+
+  const doMove = async () => {
+    setMoving((m) => ({ ...m, busy: true, error: null }))
+    try {
+      const r = await deleteClientTask(moving.row.id, moving.target === 'none' ? null : moving.target)
+      const to = rows.find((x) => x.id === moving.target)
+      setMoving(null)
+      await reloadAll()
+      toast.show({ message: `«${rowLabel(moving.row)}» удалена${to ? `, ${r?.deals ?? 0} сделок перенесены в «${rowLabel(to)}»` : ''}.` })
+    } catch (e) {
+      setMoving((m) => ({ ...m, busy: false, error: 'Не удалось удалить: ' + (e?.message || 'ошибка') }))
+    }
+  }
+  const moveTargets = moving ? rows.filter((r) => r.id !== moving.row.id && !r.is_archived && (!brandScoped || r.brand_id === moving.row.brand_id)) : []
 
   const visible = (config.sortRows ? config.sortRows([...rows]) : rows)
     .filter((r) => showArchived || !r.is_archived)
@@ -269,15 +292,22 @@ export default function CrudSection({ config, onChanged }) {
                 Изменить
               </button>
               {row.is_archived ? (
-                <button
-                  className="crud__link"
-                  onClick={async () => {
-                    await unarchiveRef(config.table, row.id, actorId)
-                    await load()
-                  }}
-                >
-                  Вернуть
-                </button>
+                <>
+                  <button
+                    className="crud__link"
+                    onClick={async () => {
+                      await unarchiveRef(config.table, row.id, actorId)
+                      await load()
+                    }}
+                  >
+                    Вернуть
+                  </button>
+                  {config.moveOnDelete && (
+                    <button className="crud__link crud__link--danger" onClick={() => askRemove(row)}>
+                      Удалить
+                    </button>
+                  )}
+                </>
               ) : (
                 <button className="crud__link crud__link--danger" onClick={() => askRemove(row)}>
                   Удалить
@@ -330,6 +360,52 @@ export default function CrudSection({ config, onChanged }) {
               </button>
               <button className="btn btn--primary" onClick={save}>
                 Сохранить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moving && (
+        <div className="confirm__backdrop" onClick={() => !moving.busy && setMoving(null)}>
+          <div className="confirm" onClick={(e) => e.stopPropagation()}>
+            <h3 className="confirm__title">Удалить «{rowLabel(moving.row)}»?</h3>
+            <p className="confirm__msg">
+              Задача уже используется: сделок — {moving.counts.deals ?? 0}, строк в планах — {(moving.counts.plan_task_lines ?? 0) + (moving.counts.plan_source_lines ?? 0)}.
+              Выберите, куда их перенести. Планы склеятся без потери выручки и бюджета; связка amoCRM («Повод») перейдёт на выбранную задачу.
+            </p>
+            <div className="field">
+              <label>Перенести в</label>
+              <select className="select" value={moving.target} onChange={(e) => setMoving((m) => ({ ...m, target: e.target.value }))}>
+                <option value="">— выберите —</option>
+                <option value="none">Без задачи (у сделок задача сотрётся, строки планов удалятся)</option>
+                {moveTargets.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {rowLabel(r)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {moving.error && <p className="form-error">{moving.error}</p>}
+            <div className="confirm__actions">
+              <button className="btn btn--ghost" onClick={() => setMoving(null)} disabled={moving.busy}>
+                Отмена
+              </button>
+              {!moving.row.is_archived && (
+                <button
+                  className="btn"
+                  disabled={moving.busy}
+                  onClick={async () => {
+                    const row = moving.row
+                    setMoving(null)
+                    await doArchive(row)
+                  }}
+                >
+                  В архив
+                </button>
+              )}
+              <button className="btn btn--danger" onClick={doMove} disabled={moving.busy || !moving.target}>
+                {moving.busy ? 'Удаляем…' : moving.target && moving.target !== 'none' ? 'Удалить и перенести' : 'Удалить'}
               </button>
             </div>
           </div>

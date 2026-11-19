@@ -30,6 +30,9 @@ export const clientTasksConfig = {
   table: 'client_tasks',
   title: 'Клиентские задачи',
   singular: 'Задача',
+  // Используемую задачу можно удалить, перенеся её сделки и планы в другую (delete_client_task).
+  moveOnDelete: true,
+  intro: 'Переименование и удаление сохраняют связь с amoCRM («Повод» → задача). Удалить задачу, которая уже есть в сделках, можно с переносом её сделок и планов в другую задачу.',
   columns: [
     { key: 'name', label: 'Задача' },
     { key: 'segment', label: 'Свёртка' },
