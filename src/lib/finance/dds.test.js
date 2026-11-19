@@ -78,12 +78,13 @@ describe('оклад из финмодели месяца', () => {
 describe('статья, привязанная к фонду целиком (без строки)', () => {
   const reserve = raw.funds.find((f) => f.key === 'reserve')
   const tx = { id: 'x1', date: '2026-09-10', type: 2, amount: 500000, amount_kzt: 500000, account_id: null, category_id: 999001, is_transfer: false, description: '' }
-  const R2 = prepareRules({ ...raw, rules: [...raw.rules, { kind: 'category', priority: 50, category_id: 999001, item_id: null, fund_id: reserve.id }] })
+  const R2 = prepareRules({ ...raw, categories: [{ id: 999001, name: 'Подушка' }], rules: [...raw.rules, { kind: 'category', priority: 50, category_id: 999001, item_id: null, fund_id: reserve.id }] })
   const d2 = buildDds({ month: '2026-09', txs: [tx], R: R2, opening: 0 })
-  it('идёт в фонд строкой «без строки», а не в «Не распределено»', () => {
+  it('идёт в фонд строкой с названием статьи, а не в «Не распределено»', () => {
     const fr = d2.rows.find((r) => r.key === 'fund:reserve')
     expect(fr.total).toBe(500000)
-    expect(fr.items[0].key).toBe('fund:reserve:direct')
+    expect(fr.items[0].key).toBe('fund:reserve:cat:999001')
+    expect(fr.items[0].label).toBe('Подушка')
     expect(fr.items[0].total).toBe(500000)
     expect(d2.rows.find((r) => r.key === 'unassigned').total).toBe(0)
   })

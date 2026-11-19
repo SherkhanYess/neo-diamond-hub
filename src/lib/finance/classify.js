@@ -24,7 +24,7 @@ const lc = (s) => String(s ?? '').toLowerCase()
 const month = (d) => String(d ?? '').slice(0, 7)
 
 /** Справочники из базы → удобные для поиска структуры. */
-export function prepareRules({ funds = [], items = [], rules = [], people = [], accounts = [], special = SPECIAL }) {
+export function prepareRules({ funds = [], items = [], rules = [], people = [], accounts = [], categories = [], special = SPECIAL }) {
   const itemById = new Map(items.map((i) => [i.id, i]))
   const sorted = [...rules].sort((a, b) => a.priority - b.priority)
   return {
@@ -37,6 +37,9 @@ export function prepareRules({ funds = [], items = [], rules = [], people = [], 
     byCategory: new Map(sorted.filter((r) => r.kind === 'category').map((r) => [Number(r.category_id), r])),
     people: people.filter((p) => p.active !== false),
     accountKind: new Map(accounts.map((a) => [Number(a.id), a.kind])),
+    accountName: new Map(accounts.map((a) => [Number(a.id), a.name])),
+    // Статья, привязанная к фонду целиком, становится в ДДС строкой со своим названием.
+    categoryName: new Map(categories.map((c) => [Number(c.id), c.name])),
     acquiring: new Set((special.acquiring ?? []).map(Number)),
     refund: new Set((special.refund ?? []).map(Number)),
   }

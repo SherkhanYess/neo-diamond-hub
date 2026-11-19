@@ -17,7 +17,12 @@ function opsFor(dds, row, day) {
     })
   const k = row.key
   if (row.itemId) return pick((c) => partsOf(c).filter((p) => p.itemId === row.itemId).reduce((a, p) => a + p.amount, 0) || null)
-  if (row.direct) return pick((c) => partsOf(c).filter((p) => !p.itemId && p.fundId === row.fund.id).reduce((a, p) => a + p.amount, 0) || null)
+  if (row.direct)
+    return dds.ops.filter(onDay).flatMap(({ t, c }) => {
+      const same = row.categoryId != null ? Number(t.category_id) === row.categoryId : t.category_id == null && Number(t.account_id) === row.accountId
+      const v = same ? partsOf(c).filter((p) => !p.itemId && p.fundId === row.fund.id).reduce((a, p) => a + p.amount, 0) : 0
+      return v ? [{ t, c, amount: v }] : []
+    })
   if (k.startsWith('fund:')) return pick((c) => partsOf(c).filter((p) => p.fundId === row.fund.id).reduce((a, p) => a + p.amount, 0) || null)
   if (k === 'unassigned') return pick((c) => (c.kind === 'expense' ? partsOf(c).filter((p) => !p.itemId && !p.fundId).reduce((a, p) => a + p.amount, 0) || null : null))
   const by = {

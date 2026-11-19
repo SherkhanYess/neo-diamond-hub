@@ -53,17 +53,21 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   const fundRows = new Map()
   const itemRows = new Map()
   for (const f of R.funds) fundRows.set(f.id, mkRow(`fund:${f.key}`, f.name, 1, { fund: f, items: [] }))
-  // Операции, привязанные к фонду целиком (правило с fund_id), — строка «без строки» в начале фонда.
+  // Статья, привязанная к фонду целиком (правило с fund_id), — своя строка в фонде с названием
+  // статьи Adesk (без статьи — по названию счёта). Строки идут после строк фонда.
   const directRows = new Map()
-  const directRow = (fundId) => {
+  const directRow = (fundId, t) => {
     const fr = fundRows.get(fundId)
     if (!fr) return null
-    if (!directRows.has(fundId)) {
-      const ir = mkRow(`fund:${fr.fund.key}:direct`, 'без строки (весь фонд)', 2, { itemId: null, fund: fr.fund, direct: true, prior: 0, txs: [] })
-      directRows.set(fundId, ir)
-      fr.items.unshift(ir)
+    const cat = t.category_id == null ? null : Number(t.category_id)
+    const k = `${fundId}|${cat ?? `acc:${t.account_id}`}`
+    if (!directRows.has(k)) {
+      const name = cat != null ? R.categoryName?.get(cat) ?? `Статья ${cat}` : `Без статьи · ${R.accountName?.get(Number(t.account_id)) ?? 'счёт'}`
+      const ir = mkRow(`fund:${fr.fund.key}:cat:${cat ?? `acc${t.account_id}`}`, name, 2, { itemId: null, fund: fr.fund, direct: true, categoryId: cat, accountId: cat == null ? Number(t.account_id) : null, prior: 0, txs: [] })
+      directRows.set(k, ir)
+      fr.items.push(ir)
     }
-    return directRows.get(fundId)
+    return directRows.get(k)
   }
   for (const i of [...R.items].sort((a, b) => a.sort - b.sort)) {
     const fr = fundRows.get(i.fund_id)
@@ -110,7 +114,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
       else if (c.money === 'bank') add(bank, day, v)
     } else {
       for (const p of partsOf(c)) {
-        const ir = p.itemId ? itemRows.get(p.itemId) : p.fundId ? directRow(p.fundId) : null
+        const ir = p.itemId ? itemRows.get(p.itemId) : p.fundId ? directRow(p.fundId, t) : null
         if (ir) {
           add(ir, day, p.amount)
           add(fundRows.get(p.fundId), day, p.amount)

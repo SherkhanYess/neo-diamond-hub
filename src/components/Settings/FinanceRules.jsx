@@ -74,12 +74,13 @@ export default function FinanceRules() {
     })
 
   // withFund — можно выбрать фонд целиком (значения 'i:<строка>' / 'f:<фонд>'), иначе только строки (id).
-  const ItemSelect = ({ value, onChange, empty = '— не распределено —', withFund = false }) => (
+  // fundLabel — подпись пункта «в фонд»: статья станет в фонде строкой со своим названием.
+  const ItemSelect = ({ value, onChange, empty = '— не распределено —', withFund = false, fundLabel = (f) => `${f.name}: отдельной строкой` }) => (
     <select value={value ?? ''} disabled={busy} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">{empty}</option>
       {options.map(({ fund, items }) => (
         <optgroup key={fund.id} label={fund.name}>
-          {withFund && <option value={`f:${fund.id}`}>{fund.name} — весь фонд (без строки)</option>}
+          {withFund && <option value={`f:${fund.id}`}>{fundLabel(fund)}</option>}
           {items.map((i) => (
             <option key={i.id} value={withFund ? `i:${i.id}` : i.id}>
               {i.name}
@@ -131,6 +132,7 @@ export default function FinanceRules() {
                     ) : (
                       <ItemSelect
                         withFund
+                        fundLabel={(f) => `«${c.name}» — новой строкой в «${f.name}»`}
                         value={c.target}
                         empty={byPeople ? '— по людям; кого не узнали — не распределено —' : '— не распределено —'}
                         onChange={(v) => run(() => saveCategoryRule(Number(c.id), v))}
@@ -192,7 +194,7 @@ export default function FinanceRules() {
                         ? `${raw.categories.find((c) => Number(c.id) === Number(r.category_id))?.name ?? '?'} + «${r.text_match}»`
                         : `«${r.text_match}»`}
                   </td>
-                  <td>{r.kind === 'exclude_project' ? <span className="finr__muted">не считается нигде</span> : r.item_id ? raw.items.find((i) => i.id === r.item_id)?.name : `${raw.funds.find((f) => f.id === r.fund_id)?.name ?? '?'} — весь фонд`}</td>
+                  <td>{r.kind === 'exclude_project' ? <span className="finr__muted">не считается нигде</span> : r.item_id ? raw.items.find((i) => i.id === r.item_id)?.name : `${raw.funds.find((f) => f.id === r.fund_id)?.name ?? '?'} (строкой статьи)`}</td>
                   <td>
                     <button className="finr__del" disabled={busy} onClick={() => run(() => deleteRule(r.id))} aria-label="Удалить правило">
                       ×

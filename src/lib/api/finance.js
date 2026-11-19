@@ -25,7 +25,7 @@ export async function loadFinanceRefs() {
   const special = integ?.config?.special
   return {
     raw: { funds, items, rules, people, accounts, categories },
-    R: prepareRules({ funds, items, rules, people, accounts, ...(special ? { special } : {}) }),
+    R: prepareRules({ funds, items, rules, people, accounts, categories, ...(special ? { special } : {}) }),
     config: integ?.config ?? {},
     lastOk: integ?.last_ok_at ?? null,
     lastError: integ?.last_error ?? null,
