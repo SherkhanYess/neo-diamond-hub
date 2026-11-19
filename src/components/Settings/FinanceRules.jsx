@@ -9,7 +9,7 @@ import {
   deletePerson,
   saveAccountKind,
 } from '../../lib/api/finance'
-import { SPECIAL } from '../../lib/finance/classify'
+import { SPECIAL, targetValue, parseTarget } from '../../lib/finance/classify'
 import { money } from '../../lib/format'
 import '../Finance/Finance.css'
 import './FinanceRules.css'
@@ -65,21 +65,23 @@ export default function FinanceRules() {
   const peopleCats = new Set(raw.people.flatMap((p) => p.categories ?? []).map(Number))
   const cats = raw.categories
     .filter((c) => !c.archived && !/перевод между счетами/i.test(c.name))
-    .map((c) => ({ ...c, used: usage.get(Number(c.id)) ?? 0, itemId: R.byCategory.get(Number(c.id)) ?? null }))
+    .map((c) => ({ ...c, used: usage.get(Number(c.id)) ?? 0, target: targetValue(R.byCategory.get(Number(c.id))) }))
     .sort((a, b) => {
-      const loose = (c) => c.type === 2 && !c.itemId && c.used && !special.has(Number(c.id)) && !peopleCats.has(Number(c.id))
+      const loose = (c) => c.type === 2 && !c.target && c.used && !special.has(Number(c.id)) && !peopleCats.has(Number(c.id))
       const ua = loose(a) ? 0 : 1
       const ub = loose(b) ? 0 : 1
       return ua - ub || b.used - a.used || a.name.localeCompare(b.name)
     })
 
-  const ItemSelect = ({ value, onChange, empty = '— не распределено —' }) => (
+  // withFund — можно выбрать фонд целиком (значения 'i:<строка>' / 'f:<фонд>'), иначе только строки (id).
+  const ItemSelect = ({ value, onChange, empty = '— не распределено —', withFund = false }) => (
     <select value={value ?? ''} disabled={busy} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">{empty}</option>
       {options.map(({ fund, items }) => (
         <optgroup key={fund.id} label={fund.name}>
+          {withFund && <option value={`f:${fund.id}`}>{fund.name} — весь фонд (без строки)</option>}
           {items.map((i) => (
-            <option key={i.id} value={i.id}>
+            <option key={i.id} value={withFund ? `i:${i.id}` : i.id}>
               {i.name}
             </option>
           ))}
@@ -102,14 +104,14 @@ export default function FinanceRules() {
             <tr>
               <th>Статья</th>
               <th>Операций за 60 дней</th>
-              <th>Фонд → строка</th>
+              <th>Фонд или строка фонда</th>
             </tr>
           </thead>
           <tbody>
             {cats.map((c) => {
               const isSpecial = special.has(Number(c.id))
               const byPeople = peopleCats.has(Number(c.id))
-              const warn = c.type === 2 && !c.itemId && c.used && !isSpecial && !byPeople
+              const warn = c.type === 2 && !c.target && c.used && !isSpecial && !byPeople
               return (
                 <tr key={c.id} className={warn ? 'is-warn' : ''}>
                   <td>
@@ -128,7 +130,8 @@ export default function FinanceRules() {
                       <span className="finr__muted">{SPECIAL.acquiring.includes(Number(c.id)) ? 'эквайринг — вычитается из поступлений' : 'возврат — уменьшает поступления'}</span>
                     ) : (
                       <ItemSelect
-                        value={c.itemId}
+                        withFund
+                        value={c.target}
                         empty={byPeople ? '— по людям; кого не узнали — не распределено —' : '— не распределено —'}
                         onChange={(v) => run(() => saveCategoryRule(Number(c.id), v))}
                       />
@@ -189,7 +192,7 @@ export default function FinanceRules() {
                         ? `${raw.categories.find((c) => Number(c.id) === Number(r.category_id))?.name ?? '?'} + «${r.text_match}»`
                         : `«${r.text_match}»`}
                   </td>
-                  <td>{r.kind === 'exclude_project' ? <span className="finr__muted">не считается нигде</span> : raw.items.find((i) => i.id === r.item_id)?.name}</td>
+                  <td>{r.kind === 'exclude_project' ? <span className="finr__muted">не считается нигде</span> : r.item_id ? raw.items.find((i) => i.id === r.item_id)?.name : `${raw.funds.find((f) => f.id === r.fund_id)?.name ?? '?'} — весь фонд`}</td>
                   <td>
                     <button className="finr__del" disabled={busy} onClick={() => run(() => deleteRule(r.id))} aria-label="Удалить правило">
                       ×
@@ -337,7 +340,7 @@ function NewRule({ raw, busy, ItemSelect, onSave }) {
       {kind !== 'account_no_category' && (
         <input value={text} placeholder={kind === 'exclude_project' ? 'слово в названии сделки' : 'слово в описании'} onChange={(e) => setText(e.target.value)} />
       )}
-      {kind !== 'exclude_project' && <ItemSelect value={itemId} empty="строка фонда…" onChange={setItemId} />}
+      {kind !== 'exclude_project' && <ItemSelect withFund value={itemId} empty="фонд или строка…" onChange={setItemId} />}
       <button
         className="finr__add"
         disabled={busy || !ok}
@@ -348,7 +351,7 @@ function NewRule({ raw, busy, ItemSelect, onSave }) {
             category_id: kind === 'category_description' ? Number(categoryId) : null,
             account_id: kind === 'account_no_category' ? Number(accountId) : null,
             text_match: kind === 'account_no_category' ? null : text,
-            item_id: kind === 'exclude_project' ? null : itemId,
+            ...(kind === 'exclude_project' ? { item_id: null, fund_id: null } : parseTarget(itemId)),
           })
         }
       >

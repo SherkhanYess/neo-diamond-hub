@@ -2,7 +2,7 @@
 // Доступ ограничен правом `finance` (RLS).
 import { supabase } from '../supabaseClient'
 import { fetchAll } from './paging'
-import { prepareRules } from '../finance/classify'
+import { prepareRules, parseTarget } from '../finance/classify'
 import { openingFor, monthStart, nextMonth } from '../finance/opening'
 import { copyModel } from '../finance/model'
 
@@ -74,10 +74,11 @@ export async function loadCategoryUsage() {
   return out
 }
 
-/** Привязать статью Adesk к строке фонда (itemId null — отвязать). */
-export async function saveCategoryRule(categoryId, itemId) {
+/** Привязать статью Adesk к строке фонда или к фонду целиком ('i:<id>' / 'f:<id>'; пусто — отвязать). */
+export async function saveCategoryRule(categoryId, target) {
+  const { item_id, fund_id } = parseTarget(target)
   must(await supabase.from('fin_rules').delete().eq('kind', 'category').eq('category_id', categoryId))
-  if (itemId) must(await supabase.from('fin_rules').insert({ kind: 'category', priority: 50, category_id: categoryId, item_id: itemId }))
+  if (item_id || fund_id) must(await supabase.from('fin_rules').insert({ kind: 'category', priority: 50, category_id: categoryId, item_id, fund_id }))
 }
 
 export async function saveRule(rule) {

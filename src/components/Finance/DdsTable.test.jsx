@@ -27,3 +27,18 @@ describe('DdsTable', () => {
     expect(screen.getByText('весь месяц')).toBeTruthy()
   })
 })
+
+describe('DdsTable: статья на весь фонд', () => {
+  it('строка «без строки» раскрывается и показывает операцию', () => {
+    const reserve = raw.funds.find((f) => f.key === 'reserve')
+    const R2 = prepareRules({ ...raw, rules: [...raw.rules, { kind: 'category', priority: 50, category_id: 999001, item_id: null, fund_id: reserve.id }] })
+    const tx = { id: 'x1', date: '2026-09-10', type: 2, amount: 500000, amount_kzt: 500000, account_id: null, category_id: 999001, is_transfer: false, description: 'резерв' }
+    const d2 = buildDds({ month: '2026-09', txs: [tx], R: R2, opening: 0 })
+    render(<MemoryRouter><DdsTable dds={d2} refs={{ raw, R: R2 }} /></MemoryRouter>)
+    fireEvent.click(screen.getByText('Резервный фонд'))
+    const cell = screen.getByText('без строки (весь фонд)').closest('tr').querySelector('.dds__num')
+    fireEvent.click(cell)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getAllByText(/резерв/).length).toBeGreaterThan(0)
+  })
+})

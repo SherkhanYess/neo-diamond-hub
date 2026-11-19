@@ -61,3 +61,15 @@ describe('classify', () => {
     expect(run(tx({ category_id: 1469486, date: '2026-09-19', related_date: '2026-09-19' })).priorMonth).toBe(false)
   })
 })
+
+describe('цель правила: строка или весь фонд', () => {
+  it('значение списка и обратно', async () => {
+    const { targetValue, parseTarget } = await import('./classify.js')
+    expect(targetValue({ item_id: 'a' })).toBe('i:a')
+    expect(targetValue({ fund_id: 'f' })).toBe('f:f')
+    expect(targetValue(null)).toBe('')
+    expect(parseTarget('f:f')).toEqual({ item_id: null, fund_id: 'f' })
+    expect(parseTarget('i:a')).toEqual({ item_id: 'a', fund_id: null })
+    expect(parseTarget('')).toEqual({ item_id: null, fund_id: null })
+  })
+})

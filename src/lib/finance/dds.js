@@ -53,6 +53,18 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   const fundRows = new Map()
   const itemRows = new Map()
   for (const f of R.funds) fundRows.set(f.id, mkRow(`fund:${f.key}`, f.name, 1, { fund: f, items: [] }))
+  // Операции, привязанные к фонду целиком (правило с fund_id), — строка «без строки» в начале фонда.
+  const directRows = new Map()
+  const directRow = (fundId) => {
+    const fr = fundRows.get(fundId)
+    if (!fr) return null
+    if (!directRows.has(fundId)) {
+      const ir = mkRow(`fund:${fr.fund.key}:direct`, 'без строки (весь фонд)', 2, { itemId: null, fund: fr.fund, direct: true, prior: 0, txs: [] })
+      directRows.set(fundId, ir)
+      fr.items.unshift(ir)
+    }
+    return directRows.get(fundId)
+  }
   for (const i of [...R.items].sort((a, b) => a.sort - b.sort)) {
     const fr = fundRows.get(i.fund_id)
     if (!fr) continue
@@ -98,7 +110,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
       else if (c.money === 'bank') add(bank, day, v)
     } else {
       for (const p of partsOf(c)) {
-        const ir = p.itemId ? itemRows.get(p.itemId) : null
+        const ir = p.itemId ? itemRows.get(p.itemId) : p.fundId ? directRow(p.fundId) : null
         if (ir) {
           add(ir, day, p.amount)
           add(fundRows.get(p.fundId), day, p.amount)

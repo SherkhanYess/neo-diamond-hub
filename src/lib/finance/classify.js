@@ -11,7 +11,8 @@
 //   7. расход без статьи с указанного счёта;
 //   8. статья + текст в описании;
 //   9. статья;
-//  10. иначе — «Не распределено» (itemId null): видно, не теряется.
+//  10. иначе — «Не распределено» (itemId и fundId null): видно, не теряется.
+// Правило ведёт в строку фонда (item_id) или в фонд целиком (fund_id — строка «без строки»).
 
 /** Особые статьи Adesk (id): не строки фондов. */
 export const SPECIAL = {
@@ -33,7 +34,7 @@ export function prepareRules({ funds = [], items = [], rules = [], people = [], 
     exclude: sorted.filter((r) => r.kind === 'exclude_project' && r.text_match).map((r) => lc(r.text_match)),
     noCategory: sorted.filter((r) => r.kind === 'account_no_category'),
     byText: sorted.filter((r) => r.kind === 'category_description'),
-    byCategory: new Map(sorted.filter((r) => r.kind === 'category').map((r) => [Number(r.category_id), r.item_id])),
+    byCategory: new Map(sorted.filter((r) => r.kind === 'category').map((r) => [Number(r.category_id), r])),
     people: people.filter((p) => p.active !== false),
     accountKind: new Map(accounts.map((a) => [Number(a.id), a.kind])),
     acquiring: new Set((special.acquiring ?? []).map(Number)),
@@ -43,6 +44,21 @@ export function prepareRules({ funds = [], items = [], rules = [], people = [], 
 
 export const itemKeyOf = (R, itemId) => R.itemById.get(itemId)?.key ?? null
 const fundOf = (R, itemId) => R.itemById.get(itemId)?.fund_id ?? null
+
+/** Куда ведёт правило: строка фонда или весь фонд (fund_id, без строки). */
+export function targetOf(R, rule) {
+  if (!rule) return { itemId: null, fundId: null }
+  if (rule.item_id) return { itemId: rule.item_id, fundId: fundOf(R, rule.item_id) }
+  return { itemId: null, fundId: rule.fund_id ?? null }
+}
+
+/** Значение списка «фонд → строка»: 'i:<id>' — строка, 'f:<id>' — весь фонд. */
+export const targetValue = (rule) => (rule?.item_id ? `i:${rule.item_id}` : rule?.fund_id ? `f:${rule.fund_id}` : '')
+export function parseTarget(v) {
+  if (!v) return { item_id: null, fund_id: null }
+  const [t, id] = String(v).split(':')
+  return t === 'f' ? { item_id: null, fund_id: id } : { item_id: id ?? v, fund_id: null }
+}
 
 function findPerson(R, t) {
   const cat = Number(t.category_id)
@@ -91,14 +107,13 @@ export function classify(t, R, ctx = { okladUsed: new Map() }) {
 
   if (cat == null) {
     const r = R.noCategory.find((x) => Number(x.account_id) === Number(t.account_id))
-    if (r) return out({ kind: 'expense', itemId: r.item_id, fundId: fundOf(R, r.item_id) })
+    if (r) return out({ kind: 'expense', ...targetOf(R, r) })
     return out({ kind: 'expense' })
   }
   const desc = lc(t.description)
   const byText = R.byText.find((x) => Number(x.category_id) === cat && x.text_match && desc.includes(lc(x.text_match)))
-  if (byText) return out({ kind: 'expense', itemId: byText.item_id, fundId: fundOf(R, byText.item_id) })
-  const itemId = R.byCategory.get(cat) ?? null
-  return out({ kind: 'expense', itemId, fundId: fundOf(R, itemId) })
+  if (byText) return out({ kind: 'expense', ...targetOf(R, byText) })
+  return out({ kind: 'expense', ...targetOf(R, R.byCategory.get(cat)) })
 }
 
 /** Части расхода: выплата человеку может делиться на оклад и «сверх оклада». */

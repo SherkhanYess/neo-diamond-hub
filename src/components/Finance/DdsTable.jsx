@@ -17,8 +17,9 @@ function opsFor(dds, row, day) {
     })
   const k = row.key
   if (row.itemId) return pick((c) => partsOf(c).filter((p) => p.itemId === row.itemId).reduce((a, p) => a + p.amount, 0) || null)
+  if (row.direct) return pick((c) => partsOf(c).filter((p) => !p.itemId && p.fundId === row.fund.id).reduce((a, p) => a + p.amount, 0) || null)
   if (k.startsWith('fund:')) return pick((c) => partsOf(c).filter((p) => p.fundId === row.fund.id).reduce((a, p) => a + p.amount, 0) || null)
-  if (k === 'unassigned') return pick((c) => (c.kind === 'expense' ? partsOf(c).filter((p) => !p.itemId).reduce((a, p) => a + p.amount, 0) || null : null))
+  if (k === 'unassigned') return pick((c) => (c.kind === 'expense' ? partsOf(c).filter((p) => !p.itemId && !p.fundId).reduce((a, p) => a + p.amount, 0) || null : null))
   const by = {
     'in:orders': (c) => c.kind === 'income' && c.direction === 'orders',
     'in:stock': (c) => c.kind === 'income' && c.direction === 'stock',
@@ -93,7 +94,7 @@ export default function DdsTable({ dds, refs }) {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const isFund = r.key.startsWith('fund:')
+              const isFund = r.key.startsWith('fund:') && !r.direct
               const balance = r.key === 'opening' || r.key === 'closing'
               const cls = `dds__row dds__row--l${r.level} ${isFund ? 'dds__row--fund' : ''} ${r.key === 'unassigned' && r.total ? 'dds__row--warn' : ''} ${balance ? 'dds__row--bal' : ''}`
               return (
