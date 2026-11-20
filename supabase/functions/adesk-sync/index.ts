@@ -92,8 +92,11 @@ async function syncTx(db: SupabaseClient, call: ReturnType<typeof adesk>, from: 
   let removed = 0
   for (const [a, b] of months(from, to)) {
     const body = await call('transactions', { range: 'custom', range_start: a, range_end: b, length: 1000 })
-    const list = (body.transactions ?? []).filter((t: any) => !t.isPlanned)
     if ((body.recordsFiltered ?? 0) > 1000) throw new Error(`Adesk: за ${a}…${b} больше 1000 операций — нужна разбивка`)
+    // Плановые — отдельным запросом: в ФП план/факт они идут по подтверждённому начислению (ДДС их не видит).
+    const planned = await call('transactions', { range: 'custom', range_start: a, range_end: b, length: 1000, status: 'planned' })
+    const seen = new Set((body.transactions ?? []).map((t: any) => t.id))
+    const list = [...(body.transactions ?? []), ...(planned.transactions ?? []).filter((t: any) => !seen.has(t.id))]
     const now = new Date().toISOString()
     await upsert(db, 'adesk_transactions', list.map((t: any) => ({ ...txRow(t), raw: t, synced_at: now })))
     const ids = new Set(list.map((t: any) => t.id))

@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { classify, prepareRules, itemKeyOf } from './classify.js'
 import raw from './fixtures/rules.json'
+import fp from './fixtures/fp-2026.json'
 
 const R = prepareRules(raw)
+const R2 = prepareRules(fp) // справочники после 0035 (Kaspi Pay, исключение по описанию, аванс)
 const base = { id: 1, date: '2026-09-10', related_date: '2026-09-10', type: 2, amount: 1000, amount_kzt: 1000, account_id: 242477,
   category_id: null, project_id: null, project_type: null, project_name: null, is_transfer: false, description: null, contractor: null }
 const tx = (o) => ({ ...base, ...o })
@@ -14,10 +16,16 @@ describe('classify', () => {
     expect(run(tx({ type: 1, project_type: 'deal', project_name: '9612 сентябрь Статуетка' })).kind).toBe('excluded')
     expect(run(tx({ category_id: 1469494, project_name: '9612 сентябрь Статуетка' })).kind).toBe('excluded')
   })
-  it('перевод, эквайринг, возврат', () => {
+  it('перевод, возврат', () => {
     expect(run(tx({ is_transfer: true })).kind).toBe('transfer')
-    expect(run(tx({ category_id: 583226 })).kind).toBe('acquiring')
     expect(run(tx({ category_id: 2071983 })).kind).toBe('refund')
+  })
+  it('эквайринг — строка фонда Kaspi Pay; аванс — не расход; статуэтка по описанию — исключена', () => {
+    const c = classify(tx({ category_id: 583226 }), R2, { okladUsed: new Map() })
+    expect(c.kind).toBe('expense')
+    expect(itemKeyOf(R2, c.itemId)).toBe('kaspi.pay')
+    expect(classify(tx({ category_id: 2073256 }), R2).kind).toBe('advance')
+    expect(classify(tx({ category_id: 1698914, description: 'статуэтка' }), R2).kind).toBe('excluded')
   })
   it('поступление: направление по сделке, деньги по счёту', () => {
     expect(run(tx({ type: 1, project_type: 'deal', account_id: 242475 }))).toMatchObject({ kind: 'income', direction: 'orders', money: 'bank' })

@@ -2,10 +2,13 @@
 //
 // Деньги стоят в день операции (кассовый метод). Строки сверху вниз (ТЗ, блок 2):
 //   остаток на начало дня → поступления (заказы / из наличия / прочее; нал и безнал; минус
-//   эквайринг и возвраты) → платежи по фондам и строкам, «Не распределено» → чистый поток →
+//   возвраты) → платежи по фондам и строкам (эквайринг — строка фонда «Комиссия Kaspi Pay»),
+//   выдано в счёт будущих выплат, «Не распределено» → чистый поток →
 //   курсовые разницы при переводах → исключённое (статуэтка) → остаток на конец дня.
 // Исключённые операции не входят в потоки, но двигают деньги — поэтому остаток сходится с Adesk.
+// Плановые операции (денег ещё не было) ДДС не видит; разбитые — по частям (слой данных).
 import { classify, partsOf, itemKeyOf } from './classify.js'
+import { explode, pairIds } from './layer.js'
 
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 
@@ -33,7 +36,8 @@ const mkRow = (key, label, level, extra = {}) => ({ key, label, level, total: 0,
 export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   const days = daysOf(month)
   const list = txs
-    .filter((t) => String(t.date).slice(0, 7) === month)
+    .filter((t) => String(t.date).slice(0, 7) === month && !t.is_planned)
+    .flatMap(explode)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : Number(a.id) - Number(b.id)))
 
   const inRows = {
@@ -43,11 +47,11 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   }
   const cash = mkRow('in:cash', 'нал', 2)
   const bank = mkRow('in:bank', 'безнал', 2)
-  const acquiring = mkRow('acquiring', 'эквайринг', 2)
   const refunds = mkRow('refunds', 'возвраты клиентам', 2)
   const fx = mkRow('fx', 'Курсовые разницы при переводах между счетами', 1)
   const excluded = mkRow('excluded', 'Исключено из учёта (статуэтка)', 1)
   const paired = mkRow('paired', 'Поступление и возврат на ту же сумму (взаимозачёт)', 1, { pairs: 0 })
+  const advanceRow = mkRow('advance', 'Выдано в счёт будущих выплат (не расход)', 1)
   const unassignedRow = mkRow('unassigned', 'Не распределено', 1, { items: [] })
 
   const fundRows = new Map()
@@ -79,19 +83,8 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
 
   // Поступление без сделки + возврат на ту же сумму в пределах 7 дней (решение владельца):
   // деньги вернули — это не выручка и не возврат по продаже. Пара видна отдельной строкой.
-  const pairedIds = new Set()
-  const pre = list.map((t) => ({ t, c: classify(t, R, { okladUsed: new Map() }) }))
-  const loose = pre.filter(({ t, c }) => c.kind === 'income' && !t.project_type)
-  const backs = pre.filter(({ c }) => c.kind === 'refund')
-  const dayDiff = (a, b) => Math.abs(new Date(a) - new Date(b)) / 86400000
-  for (const inc of loose) {
-    const back = backs.find(({ t, c }) => !pairedIds.has(t.id) && Math.abs(c.amount - inc.c.amount) < 1 && dayDiff(t.date, inc.t.date) <= 7)
-    if (back) {
-      pairedIds.add(inc.t.id)
-      pairedIds.add(back.t.id)
-      paired.pairs += 1
-    }
-  }
+  const pairedIds = pairIds(list.map((t) => ({ t, c: classify(t, R, { okladUsed: new Map() }) })))
+  paired.pairs = pairedIds.size / 2
 
   const oklad = okladByItem ? (p) => okladByItem.get(itemKeyOf(R, p.item_id)) ?? p.oklad : null
   const ctx = { okladUsed: new Map(), oklad }
@@ -106,8 +99,8 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
     if (c.kind === 'excluded') add(excluded, day, Number(t.type) === 1 ? v : -v)
     else if (c.kind === 'paired') add(paired, day, Number(t.type) === 1 ? v : -v)
     else if (c.kind === 'transfer') add(fx, day, Number(t.type) === 1 ? v : -v)
-    else if (c.kind === 'acquiring') add(acquiring, day, v)
     else if (c.kind === 'refund') add(refunds, day, v)
+    else if (c.kind === 'advance') add(advanceRow, day, v)
     else if (c.kind === 'income') {
       add(inRows[c.direction], day, v)
       if (c.money === 'cash') add(cash, day, v)
@@ -137,8 +130,8 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   let bal = Number(opening)
   for (const day of days) {
     const inc = (inRows.orders.byDay[day] ?? 0) + (inRows.stock.byDay[day] ?? 0) + (inRows.other.byDay[day] ?? 0)
-    const incN = inc - (acquiring.byDay[day] ?? 0) - (refunds.byDay[day] ?? 0)
-    let pay = unassignedRow.byDay[day] ?? 0
+    const incN = inc - (refunds.byDay[day] ?? 0)
+    let pay = (unassignedRow.byDay[day] ?? 0) + (advanceRow.byDay[day] ?? 0)
     for (const fr of fundRows.values()) pay += fr.byDay[day] ?? 0
     add(incomeNet, day, incN)
     add(payments, day, pay)
@@ -159,10 +152,10 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
     inRows.other,
     cash,
     bank,
-    acquiring,
     refunds,
     payments,
     ...fundRows.values(),
+    advanceRow,
     unassignedRow,
     net,
     fx,
@@ -186,7 +179,6 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
       incomeNet: incomeNet.total,
       cash: cash.total,
       bank: bank.total,
-      acquiring: acquiring.total,
       refunds: refunds.total,
       payments: payments.total,
       net: net.total,

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSession } from '../../context/SessionContext'
 import { canSettingsSection } from '../../lib/permissions'
+import FpSettings from './FpSettings'
 import FinanceRules from './FinanceRules'
 import CrudSection from './CrudSection'
 import Funnel from './Funnel'
@@ -63,7 +64,10 @@ const GROUPS = [
   },
   {
     title: 'Финансы',
-    items: [{ key: 'fin_rules', label: 'Привязка статей к фондам', cap: 'finance', render: () => <FinanceRules /> }],
+    items: [
+      { key: 'fin_rules', label: 'Привязка статей к фондам', cap: 'finance', render: () => <FinanceRules /> },
+      { key: 'fin_fp', label: 'ФП план/факт', cap: 'finance', render: () => <FpSettings /> },
+    ],
   },
   {
     title: 'Система',

@@ -15,8 +15,10 @@ import '../Finance/Finance.css'
 import './FinanceRules.css'
 
 const KIND_LABEL = { cash: 'нал', bank: 'безнал', fund: 'фондовый счёт', other: 'прочее' }
+const EXCL = new Set(['exclude_project', 'exclude_text'])
 const RULE_LABEL = {
   exclude_project: 'Исключить сделку/проект',
+  exclude_text: 'Исключить операцию по описанию',
   account_no_category: 'Расход без статьи со счёта',
   category_description: 'Статья + слово в описании',
 }
@@ -61,7 +63,7 @@ export default function FinanceRules() {
   if (!refs) return <div className="fin__loading">Загружаю…</div>
 
   const { raw, R } = refs
-  const special = new Set([...SPECIAL.acquiring, ...SPECIAL.refund])
+  const special = new Set([...SPECIAL.advance, ...SPECIAL.refund])
   const peopleCats = new Set(raw.people.flatMap((p) => p.categories ?? []).map(Number))
   const cats = raw.categories
     .filter((c) => !c.archived && !/перевод между счетами/i.test(c.name))
@@ -128,7 +130,7 @@ export default function FinanceRules() {
                     {c.type === 1 ? (
                       <span className="finr__muted">поступление: заказ / из наличия — по сделке Adesk</span>
                     ) : isSpecial ? (
-                      <span className="finr__muted">{SPECIAL.acquiring.includes(Number(c.id)) ? 'эквайринг — вычитается из поступлений' : 'возврат — уменьшает поступления'}</span>
+                      <span className="finr__muted">{SPECIAL.advance.includes(Number(c.id)) ? 'аванс в счёт будущих выплат — не расход' : 'возврат — уменьшает поступления'}</span>
                     ) : (
                       <ItemSelect
                         withFund
@@ -194,7 +196,7 @@ export default function FinanceRules() {
                         ? `${raw.categories.find((c) => Number(c.id) === Number(r.category_id))?.name ?? '?'} + «${r.text_match}»`
                         : `«${r.text_match}»`}
                   </td>
-                  <td>{r.kind === 'exclude_project' ? <span className="finr__muted">не считается нигде</span> : r.item_id ? raw.items.find((i) => i.id === r.item_id)?.name : `${raw.funds.find((f) => f.id === r.fund_id)?.name ?? '?'} (строкой статьи)`}</td>
+                  <td>{EXCL.has(r.kind) ? <span className="finr__muted">не считается нигде</span> : r.item_id ? raw.items.find((i) => i.id === r.item_id)?.name : `${raw.funds.find((f) => f.id === r.fund_id)?.name ?? '?'} (строкой статьи)`}</td>
                   <td>
                     <button className="finr__del" disabled={busy} onClick={() => run(() => deleteRule(r.id))} aria-label="Удалить правило">
                       ×
@@ -309,7 +311,7 @@ function NewRule({ raw, busy, ItemSelect, onSave }) {
   const [accountId, setAccountId] = useState('')
   const [text, setText] = useState('')
   const [itemId, setItemId] = useState(null)
-  const ok = kind === 'exclude_project' ? text : kind === 'account_no_category' ? accountId && itemId : categoryId && text && itemId
+  const ok = EXCL.has(kind) ? text : kind === 'account_no_category' ? accountId && itemId : categoryId && text && itemId
   return (
     <div className="finr__new">
       <select value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -340,16 +342,16 @@ function NewRule({ raw, busy, ItemSelect, onSave }) {
         </select>
       )}
       {kind !== 'account_no_category' && (
-        <input value={text} placeholder={kind === 'exclude_project' ? 'слово в названии сделки' : 'слово в описании'} onChange={(e) => setText(e.target.value)} />
+        <input value={text} placeholder={kind === 'exclude_project' ? 'слово в названии сделки' : kind === 'exclude_text' ? 'слово в описании операции' : 'слово в описании'} onChange={(e) => setText(e.target.value)} />
       )}
-      {kind !== 'exclude_project' && <ItemSelect withFund value={itemId} empty="фонд или строка…" onChange={setItemId} />}
+      {!EXCL.has(kind) && <ItemSelect withFund value={itemId} empty="фонд или строка…" onChange={setItemId} />}
       <button
         className="finr__add"
         disabled={busy || !ok}
         onClick={() =>
           onSave({
             kind,
-            priority: kind === 'exclude_project' ? 1 : kind === 'account_no_category' ? 10 : 20,
+            priority: EXCL.has(kind) ? 1 : kind === 'account_no_category' ? 10 : 20,
             category_id: kind === 'category_description' ? Number(categoryId) : null,
             account_id: kind === 'account_no_category' ? Number(accountId) : null,
             text_match: kind === 'account_no_category' ? null : text,

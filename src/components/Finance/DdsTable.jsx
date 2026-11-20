@@ -31,7 +31,7 @@ function opsFor(dds, row, day) {
     'in:other': (c) => c.kind === 'income' && c.direction === 'other',
     'in:cash': (c) => c.kind === 'income' && c.money === 'cash',
     'in:bank': (c) => c.kind === 'income' && c.money === 'bank',
-    acquiring: (c) => c.kind === 'acquiring',
+    advance: (c) => c.kind === 'advance',
     refunds: (c) => c.kind === 'refund',
     fx: (c) => c.kind === 'transfer',
     excluded: (c) => c.kind === 'excluded',
@@ -40,7 +40,7 @@ function opsFor(dds, row, day) {
   return by ? pick((c) => (by(c) ? c.amount : null)) : []
 }
 
-const DRILL = new Set(['in:orders', 'in:stock', 'in:other', 'in:cash', 'in:bank', 'acquiring', 'refunds', 'fx', 'paired', 'excluded', 'unassigned'])
+const DRILL = new Set(['in:orders', 'in:stock', 'in:other', 'in:cash', 'in:bank', 'advance', 'refunds', 'fx', 'paired', 'excluded', 'unassigned'])
 
 export default function DdsTable({ dds, refs }) {
   const navigate = useNavigate()

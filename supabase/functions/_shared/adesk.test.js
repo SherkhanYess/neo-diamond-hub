@@ -20,6 +20,20 @@ describe('adesk', () => {
     })
     expect(txRow({ ...usd, isTransfer: null, category: null }).category_id).toBe(null)
   })
+  it('плановая операция и части разбитой', () => {
+    expect(txRow({ ...usd, isPlanned: true, confirmAccrual: true })).toMatchObject({ is_planned: true, confirm_accrual: true, parts: null })
+    const split = txRow({
+      ...usd, category: null, isSplitted: true,
+      parts: [
+        { amount: '273600.00', category: { id: 1973048 }, relatedDateIso: '2026-09-30', confirmAccrual: true },
+        { amount: '134500.00', category: { id: 2073256 }, relatedDateIso: '2026-10-07' },
+      ],
+    })
+    expect(split.parts).toEqual([
+      { amount: 273600, category_id: 1973048, related_date: '2026-09-30', confirm_accrual: true },
+      { amount: 134500, category_id: 2073256, related_date: '2026-10-07', confirm_accrual: false },
+    ])
+  })
   it('перевод распознаётся и по статье', () => {
     expect(txRow({ ...usd, isTransfer: null, category: { id: 9, name: 'Перевод между счетами' } }).is_transfer).toBe(true)
   })

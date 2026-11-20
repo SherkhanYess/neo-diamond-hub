@@ -16,3 +16,10 @@
 .finr__add:disabled { opacity: 0.4; cursor: default; }
 .finr__del { background: none; border: 0; color: var(--ink-400); font-size: 1.2rem; cursor: pointer; margin-left: 6px; }
 .finr__new { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.fps__item { padding-left: 28px !important; color: var(--ink-600); }
+.fps__checks { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.85rem; color: var(--ink-800); }
+.fps__checks label { display: inline-flex; align-items: center; gap: 6px; }
+.fps__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-2); }
+.fps__field { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--ink-400); }
+.fps__field input { font: inherit; font-size: 0.85rem; padding: 6px 8px; border: 1px solid var(--paper-300); border-radius: 10px; background: var(--paper-000); color: var(--ink-800); max-width: 220px; }
+.fps__saved { color: #2F7A55; font-weight: 600; }

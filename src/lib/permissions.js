@@ -13,6 +13,7 @@ export const CAPS = [
   { key: 'sales_unit', label: 'Отдел продаж: свой подотдел' },
   { key: 'sales_self', label: 'Отдел продаж: только себя' },
   { key: 'finance', label: 'Финансы' },
+  { key: 'finance_owner', label: 'Фонды владельца (дивиденды, развитие, резерв)' },
 ]
 
 export const SALES_CAPS = ['view_reports', 'sales_all', 'sales_unit', 'sales_self']

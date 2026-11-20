@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { buildDds, daysOf } from './dds.js'
 import { prepareRules } from './classify.js'
-import raw from './fixtures/rules.json'
 import sep from './fixtures/sep2026.json'
+import refs from './fixtures/fp-2026.json'
+import raw from './fixtures/rules.json'
 
-const R = prepareRules(raw)
+// Справочники после 0035: эквайринг — строка фонда Kaspi Pay (из поступлений больше не вычитается),
+// закупка под статуэтку без проекта (2 929 667, 25.09) исключена, как и сама статуэтка.
+const R = prepareRules(refs)
+const STATUE_BUY = 2929667
 const d = buildDds({ month: '2026-09', txs: sep, R, opening: 19872188.03 })
 const row = (key) => d.rows.find((r) => r.key === key)
 const item = (key) => d.rows.flatMap((r) => r.items ?? []).find((i) => i.key === key)
@@ -18,11 +22,12 @@ describe('ДДС по фондам — эталон сентября 2026 (ТЗ,
     expect(Math.round(d.totals.cash)).toBe(27473574)
     expect(Math.round(d.totals.bank)).toBe(22716000)
   })
-  it('выплаты с эквайрингом и возвратами', () => {
-    near(d.totals.payments + d.totals.acquiring + d.totals.refunds, 59324471)
+  it('выплаты (эквайринг внутри) и возвраты', () => {
+    near(d.totals.payments + d.totals.refunds, 59324471 - STATUE_BUY)
+    near(row('fund:kaspi').total, 155281)
   })
-  it('сальдо с курсовыми', () => {
-    expect(Math.abs(d.totals.net + d.totals.fx - -9170575)).toBeLessThan(15)
+  it('сальдо с курсовыми: прежнее, кроме исключённой закупки под статуэтку', () => {
+    expect(Math.abs(d.totals.net + d.totals.fx - (-9170575 + STATUE_BUY))).toBeLessThan(15)
   })
   it('остаток на конец месяца как в Adesk (статуэтка движет деньги, но не потоки)', () => {
     expect(Math.abs(d.totals.closing - 13669273.03)).toBeLessThan(15)
@@ -36,7 +41,7 @@ describe('ДДС по фондам — эталон сентября 2026 (ТЗ,
     expect(item('rent.astana').total).toBe(400000)
     expect(item('pct_sales.bonus_danelya').total).toBe(775380)
     expect(item('salaries.danelya').total).toBe(300000)
-    near(row('fund:purchases').total, 27372375 - 2340)
+    near(row('fund:purchases').total, 27372375 - 2340 - STATUE_BUY)
   })
   it('направления поступлений: заказы и из наличия', () => {
     expect(Math.round(row('in:orders').total)).toBe(43124605 - 3000000)

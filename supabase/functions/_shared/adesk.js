@@ -22,6 +22,17 @@ export function accountKind(name) {
   return 'other'
 }
 
+/** Части разбитой операции (у частей свои статьи и даты начисления), суммы — в валюте счёта. */
+export function partsOf(t) {
+  if (!t.isSplitted || !Array.isArray(t.parts) || !t.parts.length) return null
+  return t.parts.map((p) => ({
+    amount: num(p.amount) ?? 0,
+    category_id: p.category?.id ?? null,
+    related_date: p.relatedDateIso ?? null,
+    confirm_accrual: p.confirmAccrual === true,
+  }))
+}
+
 /** Операция Adesk → строка adesk_transactions. */
 export function txRow(t) {
   const cat = t.category ?? null
@@ -40,6 +51,10 @@ export function txRow(t) {
     paired_id: t.pairedTransactionId ?? null,
     description: t.description ?? null,
     contractor: t.contractor?.name ?? null,
+    // Плановая операция: денег ещё не было (в ДДС её нет); в ФП — только с подтверждённым начислением.
+    is_planned: t.isPlanned === true,
+    confirm_accrual: t.confirmAccrual === true,
+    parts: partsOf(t),
   }
 }
 

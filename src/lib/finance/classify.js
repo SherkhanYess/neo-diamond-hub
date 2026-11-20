@@ -2,9 +2,9 @@
 //
 // Правила (fin_rules, fin_people) хранятся в базе и правятся в «Настройках → Привязка статей
 // к фондам»; здесь только их применение. Порядок — от самого точного к общему:
-//   1. исключённый проект (статуэтка) — нигде не считается;
+//   1. исключённый проект или операция с текстом в описании (статуэтка) — нигде не считается;
 //   2. перевод между счетами — не доход и не расход;
-//   3. эквайринг («Комиссия за Pay») — вычитается из поступлений;
+//   3. аванс в счёт будущих выплат (долг Наргизы) — не расход, в фондах не сидит;
 //   4. возврат клиенту — уменьшает поступления, в фондах не сидит;
 //   5. поступление: направление по сделке Adesk (заказ / из наличия / прочее), нал или безнал по счёту;
 //   6. выплата человеку (fin_people): до оклада месяца начисления — в оклады, сверх — в его фонд;
@@ -13,11 +13,12 @@
 //   9. статья;
 //  10. иначе — «Не распределено» (itemId и fundId null): видно, не теряется.
 // Правило ведёт в строку фонда (item_id) или в фонд целиком (fund_id — строка «без строки»).
+// Эквайринг («Комиссия за Pay») с 20.11.2026 — обычная строка фонда «Комиссия Kaspi Pay» (ТЗ ФП).
 
 /** Особые статьи Adesk (id): не строки фондов. */
 export const SPECIAL = {
-  acquiring: [583226], // «Комиссия за Pay»
   refund: [2071983, 1469483], // «Возврат денег клиенту (не расход)», «Возвраты клиентам»
+  advance: [2073256], // «Долг Наргизы (выдано в счёт будущих выплат)»
 }
 
 const lc = (s) => String(s ?? '').toLowerCase()
@@ -32,6 +33,7 @@ export function prepareRules({ funds = [], items = [], rules = [], people = [], 
     items,
     itemById,
     exclude: sorted.filter((r) => r.kind === 'exclude_project' && r.text_match).map((r) => lc(r.text_match)),
+    excludeText: sorted.filter((r) => r.kind === 'exclude_text' && r.text_match).map((r) => lc(r.text_match)),
     noCategory: sorted.filter((r) => r.kind === 'account_no_category'),
     byText: sorted.filter((r) => r.kind === 'category_description'),
     byCategory: new Map(sorted.filter((r) => r.kind === 'category').map((r) => [Number(r.category_id), r])),
@@ -40,8 +42,8 @@ export function prepareRules({ funds = [], items = [], rules = [], people = [], 
     accountName: new Map(accounts.map((a) => [Number(a.id), a.name])),
     // Статья, привязанная к фонду целиком, становится в ДДС строкой со своим названием.
     categoryName: new Map(categories.map((c) => [Number(c.id), c.name])),
-    acquiring: new Set((special.acquiring ?? []).map(Number)),
-    refund: new Set((special.refund ?? []).map(Number)),
+    refund: new Set((special.refund ?? SPECIAL.refund).map(Number)),
+    advance: new Set((special.advance ?? SPECIAL.advance).map(Number)),
   }
 }
 
@@ -82,9 +84,11 @@ export function classify(t, R, ctx = { okladUsed: new Map() }) {
 
   const pname = lc(t.project_name)
   if (pname && R.exclude.some((x) => pname.includes(x))) return out({ kind: 'excluded' })
+  const desc0 = lc(t.description)
+  if (desc0 && R.excludeText?.some((x) => desc0.includes(x))) return out({ kind: 'excluded' })
   if (t.is_transfer) return out({ kind: 'transfer' })
   const cat = t.category_id == null ? null : Number(t.category_id)
-  if (cat != null && R.acquiring.has(cat)) return out({ kind: 'acquiring' })
+  if (cat != null && R.advance.has(cat)) return out({ kind: 'advance' })
   if (cat != null && R.refund.has(cat)) return out({ kind: 'refund' })
 
   if (Number(t.type) === 1) {
@@ -99,7 +103,7 @@ export function classify(t, R, ctx = { okladUsed: new Map() }) {
     const key = `${person.id}|${month(t.related_date || t.date)}`
     const used = ctx.okladUsed.get(key) ?? 0
     // Оклад месяца — из финмодели (ctx.oklad), иначе из карточки человека.
-    const oklad = Number(ctx.oklad ? ctx.oklad(person) : person.oklad) || 0
+    const oklad = Number(ctx.oklad ? ctx.oklad(person, month(t.related_date || t.date)) ?? person.oklad : person.oklad) || 0
     const okladPart = person.overflow_item_id ? Math.min(Math.max(oklad - used, 0), amount) : amount
     ctx.okladUsed.set(key, used + okladPart)
     const split = []
