@@ -47,7 +47,7 @@ function syncDds() {
       if (extra.length) notes.push(`${m.title}: ${extra.join('; ')}`)
       col += 1 + m.days.length
     }
-    const when = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd.MM HH:mm')
+    const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm') // время Алматы
     sh.getRange(1, 1).setValue(`ДДС из Adesk (хаб) · обновлено ${when}`)
     sh.getRange(1, 1).setNote(notes.length ? `Не входит в строки листа:\n${notes.join('\n')}` : '')
   } finally {
@@ -126,16 +126,20 @@ function writeMonth(sh, col, m) {
     target.set(row, prev.map((v, i) => v + spec.values[i]))
   }
   const last = lastRowOf(sh)
-  const range = sh.getRange(3, col + 1, last - 2, n)
+  // Столбец итога + дни: формулы листа не трогаем, остальное — значения хаба или пусто
+  // (пустая ячейка итога в строке-разделителе тоже чистится — иначе в ней остаётся #ERROR!).
+  const range = sh.getRange(3, col, last - 2, n + 1)
   const formulas = range.getFormulas()
   const out = formulas.map((line, i) =>
     line.map((f, d) => {
-      if (f) return f // формулы листа не трогаем
+      if (f && f.trim() !== '=') return f // пустая «формула» — это и есть #ERROR!
+      if (d === 0) return ''
       const vals = target.get(i + 3)
-      return vals && Math.abs(vals[d]) >= 0.005 ? vals[d] : ''
+      return vals && Math.abs(vals[d - 1]) >= 0.005 ? vals[d - 1] : ''
     }),
   )
   range.setValues(out)
+  sh.getRange(2, col).clearContent()
   return missing
 }
 
