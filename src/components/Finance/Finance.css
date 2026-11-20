@@ -145,3 +145,4 @@
 .lv__ok { margin: 0; font-size: 0.85rem; color: #2F7A55; }
 .lv__ro { font-variant-numeric: tabular-nums; color: var(--ink-800); background: #FFFBF3; border-radius: 6px; padding: 2px 6px; }
 .lv__swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #FFFBF3; border: 1px solid var(--champagne-400); vertical-align: middle; }
+.fp__orders { margin-top: var(--space-2); }

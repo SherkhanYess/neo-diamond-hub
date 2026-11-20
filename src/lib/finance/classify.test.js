@@ -20,10 +20,9 @@ describe('classify', () => {
     expect(run(tx({ is_transfer: true })).kind).toBe('transfer')
     expect(run(tx({ category_id: 2071983 })).kind).toBe('refund')
   })
-  it('эквайринг — строка фонда Kaspi Pay; аванс — не расход; статуэтка по описанию — исключена', () => {
-    const c = classify(tx({ category_id: 583226 }), R2, { okladUsed: new Map() })
-    expect(c.kind).toBe('expense')
-    expect(itemKeyOf(R2, c.itemId)).toBe('kaspi.pay')
+  it('эквайринг вычитается из поступлений; аванс — не расход; статуэтка по описанию — исключена', () => {
+    expect(classify(tx({ category_id: 583226 }), R2).kind).toBe('acquiring')
+    expect(itemKeyOf(R2, classify(tx({ category_id: 1486038 }), R2).itemId)).toBe('purchases.diamonds') // «Расходы на бриллианты»
     expect(classify(tx({ category_id: 2073256 }), R2).kind).toBe('advance')
     expect(classify(tx({ category_id: 1698914, description: 'статуэтка' }), R2).kind).toBe('excluded')
   })

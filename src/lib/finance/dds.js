@@ -2,8 +2,8 @@
 //
 // Деньги стоят в день операции (кассовый метод). Строки сверху вниз (ТЗ, блок 2):
 //   остаток на начало дня → поступления (заказы / из наличия / прочее; нал и безнал; минус
-//   возвраты) → платежи по фондам и строкам (эквайринг — строка фонда «Комиссия Kaspi Pay»),
-//   выдано в счёт будущих выплат, «Не распределено» → чистый поток →
+//   эквайринг и возвраты) → платежи по фондам и строкам, выдано в счёт будущих выплат,
+//   «Не распределено» → чистый поток →
 //   курсовые разницы при переводах → исключённое (статуэтка) → остаток на конец дня.
 // Исключённые операции не входят в потоки, но двигают деньги — поэтому остаток сходится с Adesk.
 // Плановые операции (денег ещё не было) ДДС не видит; разбитые — по частям (слой данных).
@@ -47,6 +47,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   }
   const cash = mkRow('in:cash', 'нал', 2)
   const bank = mkRow('in:bank', 'безнал', 2)
+  const acquiring = mkRow('acquiring', 'эквайринг', 2)
   const refunds = mkRow('refunds', 'возвраты клиентам', 2)
   const fx = mkRow('fx', 'Курсовые разницы при переводах между счетами', 1)
   const excluded = mkRow('excluded', 'Исключено из учёта (статуэтка)', 1)
@@ -99,6 +100,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
     if (c.kind === 'excluded') add(excluded, day, Number(t.type) === 1 ? v : -v)
     else if (c.kind === 'paired') add(paired, day, Number(t.type) === 1 ? v : -v)
     else if (c.kind === 'transfer') add(fx, day, Number(t.type) === 1 ? v : -v)
+    else if (c.kind === 'acquiring') add(acquiring, day, v)
     else if (c.kind === 'refund') add(refunds, day, v)
     else if (c.kind === 'advance') add(advanceRow, day, v)
     else if (c.kind === 'income') {
@@ -130,7 +132,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
   let bal = Number(opening)
   for (const day of days) {
     const inc = (inRows.orders.byDay[day] ?? 0) + (inRows.stock.byDay[day] ?? 0) + (inRows.other.byDay[day] ?? 0)
-    const incN = inc - (refunds.byDay[day] ?? 0)
+    const incN = inc - (acquiring.byDay[day] ?? 0) - (refunds.byDay[day] ?? 0)
     let pay = (unassignedRow.byDay[day] ?? 0) + (advanceRow.byDay[day] ?? 0)
     for (const fr of fundRows.values()) pay += fr.byDay[day] ?? 0
     add(incomeNet, day, incN)
@@ -152,6 +154,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
     inRows.other,
     cash,
     bank,
+    acquiring,
     refunds,
     payments,
     ...fundRows.values(),
@@ -179,6 +182,7 @@ export function buildDds({ month, txs, R, opening = 0, okladByItem = null }) {
       incomeNet: incomeNet.total,
       cash: cash.total,
       bank: bank.total,
+      acquiring: acquiring.total,
       refunds: refunds.total,
       payments: payments.total,
       net: net.total,

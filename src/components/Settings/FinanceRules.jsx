@@ -63,7 +63,7 @@ export default function FinanceRules() {
   if (!refs) return <div className="fin__loading">Загружаю…</div>
 
   const { raw, R } = refs
-  const special = new Set([...SPECIAL.advance, ...SPECIAL.refund])
+  const special = new Set([...SPECIAL.acquiring, ...SPECIAL.advance, ...SPECIAL.refund])
   const peopleCats = new Set(raw.people.flatMap((p) => p.categories ?? []).map(Number))
   const cats = raw.categories
     .filter((c) => !c.archived && !/перевод между счетами/i.test(c.name))
@@ -130,7 +130,7 @@ export default function FinanceRules() {
                     {c.type === 1 ? (
                       <span className="finr__muted">поступление: заказ / из наличия — по сделке Adesk</span>
                     ) : isSpecial ? (
-                      <span className="finr__muted">{SPECIAL.advance.includes(Number(c.id)) ? 'аванс в счёт будущих выплат — не расход' : 'возврат — уменьшает поступления'}</span>
+                      <span className="finr__muted">{SPECIAL.acquiring.includes(Number(c.id)) ? 'эквайринг — вычитается из поступлений и выручки' : SPECIAL.advance.includes(Number(c.id)) ? 'аванс в счёт будущих выплат — не расход' : 'возврат — уменьшает поступления'}</span>
                     ) : (
                       <ItemSelect
                         withFund

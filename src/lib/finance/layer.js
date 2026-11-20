@@ -94,18 +94,28 @@ export function buildEntries(txs, R, { okladFor = null } = {}) {
 
 const inRange = (d, from, to) => d >= from && d <= to
 
-/** Выручка периода: поступления от клиентов по дате оплаты (без пар, исключённого, переводов). */
+/**
+ * Выручка периода: поступления от клиентов по дате оплаты (без пар, исключённого, переводов)
+ * за вычетом эквайринга — деньги, реально пришедшие на счёт (ТЗ, Махач).
+ */
 export function revenueOf(entries, from, to, revenueCats) {
   const cats = new Set((revenueCats ?? []).map(Number))
-  let sum = 0
+  let gross = 0
+  let acquiring = 0
   const ops = []
   for (const e of entries) {
-    if (e.planned || e.kind !== 'income' || !inRange(e.payDay, from, to)) continue
+    if (e.planned || !inRange(e.payDay, from, to)) continue
+    if (e.kind === 'acquiring') {
+      acquiring += e.c.amount
+      ops.push({ ...e.t, part: -e.c.amount })
+      continue
+    }
+    if (e.kind !== 'income') continue
     if (cats.size && !cats.has(Number(e.t.category_id))) continue
-    sum += e.c.amount
+    gross += e.c.amount
     ops.push({ ...e.t, part: e.c.amount })
   }
-  return { sum, ops }
+  return { sum: gross - acquiring, gross, acquiring, ops }
 }
 
 /** Дней в месяце 'YYYY-MM'. */

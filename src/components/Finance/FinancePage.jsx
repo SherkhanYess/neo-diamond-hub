@@ -17,7 +17,7 @@ import { listProfiles } from '../../lib/api/profiles'
 import { buildDds } from '../../lib/finance/dds'
 import { buildEntries } from '../../lib/finance/layer'
 import { levelAverages, computeLevel, versionFor, draftFrom, okladOf } from '../../lib/finance/level'
-import { buildSeries, ownerFunds, indicators } from '../../lib/finance/fp'
+import { buildSeries, ownerFunds, indicators, openOrders, cashNow } from '../../lib/finance/fp'
 import { salesOf } from '../../lib/finance/sales'
 import { nextMonth } from '../../lib/finance/opening'
 import DdsTable from './DdsTable'
@@ -137,7 +137,9 @@ export default function FinancePage() {
       if (!acts.has(m)) acts.set(m, salesOf(m, { projects, txs: txs.filter((t) => !t.is_planned), R }).revenue)
       return acts.get(m)
     }
-    return { R, entries, calcFor, levelFor, series, owner, hints, curVersion, actRevenue, okladsOf }
+    const orders = openOrders({ entries, projects, level: curLevel })
+    const cash = cashNow(refs.raw.accounts)
+    return { R, entries, calcFor, levelFor, series, owner, hints, curVersion, actRevenue, okladsOf, orders, cash }
   }, [base, levels, today])
 
   const dds = useMemo(() => {
@@ -230,6 +232,8 @@ export default function FinancePage() {
           hints={calc.hints}
           refs={base.refs}
           actRevenue={calc.actRevenue}
+          orders={calc.orders}
+          cash={calc.cash}
           onOpenLevel={() => choose('level')}
         />
       )}

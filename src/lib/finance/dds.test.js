@@ -5,8 +5,8 @@ import sep from './fixtures/sep2026.json'
 import refs from './fixtures/fp-2026.json'
 import raw from './fixtures/rules.json'
 
-// Справочники после 0035: эквайринг — строка фонда Kaspi Pay (из поступлений больше не вычитается),
-// закупка под статуэтку без проекта (2 929 667, 25.09) исключена, как и сама статуэтка.
+// Справочники после 0035/0036: закупка под статуэтку без проекта (2 929 667, 25.09) исключена,
+// как и сама статуэтка; эквайринг вычитается из поступлений.
 const R = prepareRules(refs)
 const STATUE_BUY = 2929667
 const d = buildDds({ month: '2026-09', txs: sep, R, opening: 19872188.03 })
@@ -22,9 +22,9 @@ describe('ДДС по фондам — эталон сентября 2026 (ТЗ,
     expect(Math.round(d.totals.cash)).toBe(27473574)
     expect(Math.round(d.totals.bank)).toBe(22716000)
   })
-  it('выплаты (эквайринг внутри) и возвраты', () => {
-    near(d.totals.payments + d.totals.refunds, 59324471 - STATUE_BUY)
-    near(row('fund:kaspi').total, 155281)
+  it('выплаты с эквайрингом и возвратами', () => {
+    near(d.totals.payments + d.totals.acquiring + d.totals.refunds, 59324471 - STATUE_BUY)
+    near(d.totals.acquiring, 155281)
   })
   it('сальдо с курсовыми: прежнее, кроме исключённой закупки под статуэтку', () => {
     expect(Math.abs(d.totals.net + d.totals.fx - (-9170575 + STATUE_BUY))).toBeLessThan(15)

@@ -20,18 +20,23 @@ function sourceLabel(r, partial) {
   return r.prorated ? `${base}; в неделе — доля дней` : base
 }
 
-export default function FpView({ series, level, levelDraft, ownerOk, owner, hints, refs, actRevenue, onOpenLevel }) {
+export default function FpView({ series, level, levelDraft, ownerOk, owner, hints, refs, actRevenue, orders, cash, onOpenLevel }) {
   const navigate = useNavigate()
   const [mode, setMode] = useState('month')
-  const points = mode === 'month' ? series.months : series.weeks
-  const [picked, setPicked] = useState({ month: null, week: null })
+  const points = mode === 'month' ? series.months : mode === 'mtd' ? series.mtd : series.weeks
+  const [picked, setPicked] = useState({ month: null, mtd: null, week: null })
   const sel = points.find((p) => p.key === picked[mode]) ?? points[points.length - 1]
   const [drill, setDrill] = useState(null)
   const accounts = useMemo(() => new Map(refs.raw.accounts.map((a) => [Number(a.id), a.name])), [refs])
   const categories = useMemo(() => new Map(refs.raw.categories.map((c) => [Number(c.id), c.name])), [refs])
   if (!sel) return <div className="v2__banner">Нет данных Adesk для ФП.</div>
   const fp = sel.fp
-  const labelOf = (p, long) => (mode === 'month' ? (long ? `${MON[Number(p.key.slice(5, 7)) - 1]} ${p.key.slice(0, 4)}` : MON_S[Number(p.key.slice(5, 7)) - 1]) : long ? `неделя ${p.label}` : p.label.split(' ')[0])
+  const labelOf = (p, long) => {
+    if (mode === 'month') return long ? `${MON[Number(p.key.slice(5, 7)) - 1]} ${p.key.slice(0, 4)}` : MON_S[Number(p.key.slice(5, 7)) - 1]
+    if (mode === 'mtd') return long ? `с начала месяца: ${p.label}` : p.label.replace(/^1–/, 'по ').split(' ').slice(0, 2).join(' ')
+    return long ? `неделя ${p.label}` : p.label.split(' ')[0]
+  }
+  const hintList = hints[mode === 'week' ? 'week' : 'month'] ?? []
   const periodLabel = `${dm(fp.from)} — ${dm(fp.to)}${sel.partial ? ' (нарастающим итогом)' : ''}`
   const own = mode === 'month' ? owner.find((o) => o.month === sel.key) : null
   const act = mode === 'month' ? actRevenue?.(sel.key) : null
@@ -78,13 +83,15 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
           <h3>Чистая прибыль</h3>
           <div className="fp__seg" role="tablist">
             <button className={mode === 'month' ? 'is-active' : ''} onClick={() => setMode('month')}>По месяцам</button>
-            <button className={mode === 'week' ? 'is-active' : ''} onClick={() => setMode('week')}>По неделям</button>
+            <button className={mode === 'mtd' ? 'is-active' : ''} onClick={() => setMode('mtd')} title="Нарастающим итогом с 1-го числа на конец каждой недели">С начала месяца</button>
+            <button className={mode === 'week' ? 'is-active' : ''} onClick={() => setMode('week')} title="Справочно: внутри недели закупки скачут">Отдельная неделя</button>
           </div>
         </div>
         <ProfitChart points={points} selected={sel.key} onSelect={(k) => setPicked((s) => ({ ...s, [mode]: k }))} labelOf={labelOf} />
-        {(hints[mode] ?? []).length > 0 && (
+        {mode === 'week' && <p className="fin__legend">Отдельная неделя — справочно: внутри недели оплаты производства скачут, сравнивать неделю с неделей по фонду производства некорректно.</p>}
+        {hintList.length > 0 && (
           <ul className="fp__hints">
-            {hints[mode].map((h) => (
+            {hintList.map((h) => (
               <li key={h.key} className={`fp__hint fp__hint--${h.tone}`}>
                 <b>{h.state}.</b> {h.todo}
               </li>
@@ -111,7 +118,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         </p>
       )}
       <div className="fin__cards">
-        <Card label="Выручка (живые деньги)" value={fp.revenue.fact} hint={`уровень ${money(fp.revenue.plan)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
+        <Card label="Выручка (живые деньги − эквайринг)" value={fp.revenue.fact} hint={`уровень ${money(fp.revenue.plan)} · эквайринг ${money(fp.revenue.acquiring)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
         <Card label="Маржа" value={fp.margin.fact} hint={`план ${money(fp.margin.plan)}`} tone={fp.margin.dev < 0 ? 'bad' : 'good'} />
         <Card label="Чистая прибыль" value={fp.netProfit.fact} hint={`план ${money(fp.netProfit.plan)} · ${pc(fp.profitability.fact)} (план ${pc(fp.profitability.plan)})`} tone={fp.netProfit.dev < 0 ? 'bad' : 'good'} />
         {ownerOk && <Card label="Остаток" value={fp.remainder.fact} hint="прибыль − фонды владельца" />}
@@ -155,7 +162,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
             </tr>
           </thead>
           <tbody>
-            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов (ДДС); план — средняя выручка уровня" />
+            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов за вычетом эквайринга (ДДС); план — средняя выручка уровня" />
             {['variable', 'management', 'fixed'].map((b) => {
               const rows = costs.filter((r) => r.block === b)
               if (!rows.length) return null
@@ -189,7 +196,9 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         у выручки, маржи и прибыли — факт − план. Клик по факту — операции Adesk.
       </p>
 
-      {ownerOk && own && <OwnerPanel own={own} fp={fp} act={act} />}
+      {orders && <OrdersPanel orders={orders} cash={cash} />}
+
+      {ownerOk && own && <OwnerPanel own={own} fp={fp} act={act} orders={orders} cash={cash} />}
       {ownerOk && mode === 'month' && !own && <p className="fin__legend">Остатки фондов владельца ведутся с месяца, указанного в настройках ФП.</p>}
 
       {drill && (
@@ -228,7 +237,49 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
   )
 }
 
-function OwnerPanel({ own, fp, act }) {
+function OrdersPanel({ orders, cash }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="fp__holes">
+      <h3>Обязательства по открытым заказам</h3>
+      <p>
+        Из денег на счетах зарезервировано под открытые заказы ≈ <b>{money(orders.total)}</b> — столько ещё уйдёт на производство под уже полученные предоплаты
+        ({orders.count} заказов, фонд производства {pc(orders.pct)} выручки). На счетах сейчас {money(cash)}. В факт ФП не входит.
+      </p>
+      {orders.top.length > 0 && (
+        <button className="lv__btn" onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Топ-10 по недовложению'}</button>
+      )}
+      {open && (
+        <div className="fin__scroll fp__orders">
+          <table className="dds fm">
+            <thead>
+              <tr>
+                <th className="dds__name">Заказ</th>
+                <th>Сумма сделки</th>
+                <th>Предоплата</th>
+                <th>Оплачено на производство</th>
+                <th>Ещё предстоит</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.top.map((o) => (
+                <tr key={o.id} className="dds__row">
+                  <td className="dds__name">{o.name}</td>
+                  <td>{n0(o.amount)}</td>
+                  <td>{n0(o.prepaid)}</td>
+                  <td>{n0(o.paid)}</td>
+                  <td>{n0(o.need)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function OwnerPanel({ own, fp, act, orders, cash }) {
   const NAMES = { development: 'Фонд развития', reserve: 'Резервный фонд', charity: 'Фонд благотворительности' }
   // Подстраховка «по ОПиУ»: ОПиУ Adesk через API недоступна — сравниваем с выручкой по актам.
   const byActs = act != null ? fp.netProfit.fact - (fp.revenue.fact - act) : null
@@ -274,6 +325,14 @@ function OwnerPanel({ own, fp, act }) {
           <small>{own.partial ? 'месяц ещё идёт' : ''}</small>
         </div>
       </div>
+      {orders && own.recommended > cash - orders.total && (
+        <div className="fin__warn">
+          Не выводить всё: деньги клиентов ещё не отработаны. На счетах {money(cash)}, из них под открытые заказы ≈ {money(orders.total)} — свободно {money(cash - orders.total)}, а рекомендуемые дивиденды {money(own.recommended)}.
+        </div>
+      )}
+      {orders && (
+        <p className="fin__legend">Из остатка зарезервировано под открытые заказы ≈ {money(orders.total)}.</p>
+      )}
       {byActs != null && own.recommended > byActs && (
         <div className="fin__warn">
           По выданным заказам (выручка по актам {money(act)}) прибыль меньше — около {money(byActs)}. Часть денег — предоплаты по ещё не закрытым заказам. Решение, сколько выводить, за владельцем.

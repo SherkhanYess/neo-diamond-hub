@@ -75,5 +75,6 @@ export function projectRow(p) {
     deal_amount: num(p.dealAmount),
     created: ruDate(p.created),
     archived: !!p.isArchived,
+    finished: p.isFinished === true,
   }
 }

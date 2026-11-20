@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { prepareRules } from './classify.js'
 import { buildEntries, explode, weeksOf, factsOf, revenueOf } from './layer.js'
 import { levelAverages, computeLevel, okladOf, versionFor, draftFrom } from './level.js'
-import { buildFp, buildSeries, ownerFunds, indicators } from './fp.js'
+import { buildFp, buildSeries, ownerFunds, indicators, openOrders, cashNow } from './fp.js'
 import { buildDds } from './dds.js'
 import data from './fixtures/fp-2026.json'
 
@@ -18,17 +18,17 @@ const row = (lv, k) => lv.rows.find((r) => r.key === k)
 const near = (a, b, d = 2) => expect(Math.abs(a - b)).toBeLessThanOrEqual(d)
 
 describe('Уровень необходимости: эталон август–октябрь 2026', () => {
-  it('выручка — средние поступления от клиентов (без статуэтки, бартера, коррекции, «Султана»)', () => {
-    near(avg.revenueByMonth['2026-08'], 55658142)
-    near(avg.revenueByMonth['2026-09'], 50189574)
-    near(avg.revenueByMonth['2026-10'], 57911885)
-    near(L.revenue, 54586534)
+  it('выручка — средние поступления от клиентов за вычетом эквайринга (без статуэтки, бартера, коррекции, «Султана»)', () => {
+    near(avg.revenueByMonth['2026-08'], 55432960)
+    near(avg.revenueByMonth['2026-09'], 50034293)
+    near(avg.revenueByMonth['2026-10'], 57775617)
+    near(L.revenue, 54414290)
   })
   it('прямые переменные — % от выручки за 3 месяца по источнику строки', () => {
     near(row(L, 'taxes').sum, 801126) // по начислению
-    near(row(L, 'purchases').sum, 24897692) // по оплатам поставщикам, без статуэтки
-    expect(row(L, 'purchases').pctRevenue).toBeCloseTo(0.4561, 4)
-    near(row(L, 'kaspi').sum, 172244)
+    near(row(L, 'purchases').sum, 24897692) // фонд производства — по оплатам, без статуэтки
+    expect(row(L, 'purchases').pctRevenue).toBeCloseTo(0.4576, 4)
+    expect(row(L, 'kaspi')).toBeUndefined() // эквайринг — не фонд, вычтен из выручки
     // ЗП % и сдельная в сумме = эталону (доли — в сдельной; 408 100 разложены по частям)
     near(row(L, 'pct_sales').sum + row(L, 'piece').sum, 2385267 + 1162360)
   })
@@ -54,26 +54,25 @@ describe('Уровень необходимости: эталон август�
 describe('ФП план/факт: эталон октябрь 2026', () => {
   const fp = buildFp({ entries: E, level: L, period: { from: '2026-10-01', to: '2026-10-31' }, revenueCats: REV })
   const r = (k) => fp.rows.find((x) => x.key === k)
-  it('план = выручка октября × доли уровня', () => {
-    near(fp.revenue.fact, 57911885)
-    near(r('taxes').plan, 849929)
-    near(r('purchases').plan, 26414432)
-    near(r('kaspi').plan, 182737)
-    near(r('ads').plan, 5283170)
-    near(r('rent').plan, 2015746)
-    near(r('salaries').plan, 3235803)
+  it('план = выручка октября (за вычетом эквайринга) × доли уровня', () => {
+    near(fp.revenue.fact, 57775617)
+    near(fp.revenue.acquiring, 136268)
+    near(r('taxes').plan, 850614)
+    near(r('purchases').plan, 26435694)
+    near(r('ads').plan, 5287423)
+    near(r('rent').plan, 2017368)
+    near(r('salaries').plan, 3238407)
   })
   it('факт — по источнику строки', () => {
     near(r('taxes').fact, 508475) // начислено за октябрь
     near(r('pct_sales').fact, 2365230)
     near(r('piece').fact, 1393757) // доли — в сдельной
     near(r('purchases').fact, 25474922)
-    near(r('kaspi').fact, 136268)
     near(r('ads').fact, 3691662)
     near(r('rent').fact, 1900000)
     near(r('utilities').fact, 72777)
     near(r('salaries').fact, 2830000) // оклады по ведомости, начислено за октябрь
-    near(r('purchases').dev, 939510)
+    near(r('purchases').dev, 960772)
   })
   it('чистая прибыль = выручка − расходы без фондов владельца; дыры — только расходы', () => {
     const costs = fp.rows.filter((x) => !x.owner).reduce((a, x) => a + x.fact, 0)
@@ -112,15 +111,17 @@ describe('слой данных', () => {
     const dds = buildDds({ month: '2026-11', txs: [{ ...base, id: 5, confirm_accrual: true }], R })
     expect(dds.totals.payments).toBe(0)
   })
-  it('эквайринг — строка фонда Kaspi Pay, в ДДС не вычитается из поступлений', () => {
+  it('эквайринг вычитается из поступлений ДДС, строки фонда нет', () => {
     const d = buildDds({ month: '2026-10', txs: data.txs, R })
-    const kaspi = d.rows.find((x) => x.key === 'fund:kaspi')
-    near(kaspi.total, 136268)
-    near(d.totals.incomeNet, d.totals.incomeGross - d.totals.refunds, 0.01)
+    expect(d.rows.find((x) => x.key === 'fund:kaspi')).toBeUndefined()
+    near(d.totals.acquiring, 136268)
+    near(d.totals.incomeNet, d.totals.incomeGross - d.totals.acquiring - d.totals.refunds, 0.01)
   })
-  it('выручка — только статьи клиентов', () => {
-    near(revenueOf(E, '2026-10-01', '2026-10-31', REV).sum, 57911885)
-    expect(revenueOf(E, '2026-10-01', '2026-10-31', []).sum).toBeGreaterThan(57911885) // все поступления
+  it('выручка — только статьи клиентов, за вычетом эквайринга', () => {
+    const v = revenueOf(E, '2026-10-01', '2026-10-31', REV)
+    near(v.gross, 57911885)
+    near(v.sum, 57775617)
+    expect(revenueOf(E, '2026-10-01', '2026-10-31', []).gross).toBeGreaterThan(57911885) // все поступления
   })
   it('недели — пн–вс, обрезаны границей месяца', () => {
     const w = weeksOf('2026-11')
@@ -153,6 +154,34 @@ describe('фонды владельца и подсказки', () => {
     expect(S.months.map((p) => p.key)).toEqual(['2026-08', '2026-09', '2026-10', '2026-11'])
     expect(S.months[3].partial).toBe(true)
     expect(S.weeks.length).toBeGreaterThan(14)
+  })
+  it('с начала месяца: последняя неделя месяца = месяц; план — от выручки с 1-го числа', () => {
+    const oct = S.mtd.filter((p) => p.key.startsWith('2026-10'))
+    expect(oct.map((p) => p.label)).toEqual(['1–4 окт', '1–11 окт', '1–18 окт', '1–25 окт', '1–31 окт'])
+    near(oct[4].netFact, S.months.find((p) => p.key === '2026-10').netFact, 0.01)
+    near(oct[1].fp.revenue.fact, revenueOf(E, '2026-10-01', '2026-10-11', REV).sum, 0.01)
+  })
+  it('обязательства по открытым заказам: сделка × % производства − уже оплачено, не меньше 0', () => {
+    const ent = buildEntries([
+      { id: 1, date: '2026-11-02', type: 1, amount: 500000, amount_kzt: 500000, category_id: 1469455, project_id: 7, project_type: 'deal' },
+      { id: 2, date: '2026-11-03', type: 2, amount: 200000, amount_kzt: 200000, category_id: 1469520, project_id: 7, project_type: 'deal' },
+      { id: 3, date: '2026-11-03', type: 1, amount: 100000, amount_kzt: 100000, category_id: 1469455, project_id: 8, project_type: 'deal' },
+      { id: 4, date: '2026-11-04', type: 2, amount: 900000, amount_kzt: 900000, category_id: 1469520, project_id: 8, project_type: 'deal' },
+    ], R)
+    const projects = [
+      { id: 7, type: 'deal', name: '1001 ноябрь', deal_amount: 1000000, act_date: null },
+      { id: 8, type: 'deal', name: '1002 ноябрь', deal_amount: 1000000, act_date: null },
+      { id: 9, type: 'deal', name: '1003 без предоплаты', deal_amount: 1000000, act_date: null },
+      { id: 10, type: 'deal', name: '1004 выдан', deal_amount: 1000000, act_date: '2026-11-05' },
+    ]
+    const o = openOrders({ entries: ent, projects, level: L })
+    const pct = row(L, 'purchases').sum / L.revenue
+    expect(o.count).toBe(2)
+    near(o.list.find((x) => x.id === 7).need, 1000000 * pct - 200000, 0.01)
+    expect(o.list.find((x) => x.id === 8).need).toBe(0)
+    near(o.total, 1000000 * pct - 200000, 0.01)
+    expect(openOrders({ entries: E, projects: data.openProjects, level: L }).top.length).toBeLessThanOrEqual(10)
+    expect(cashNow([{ amount: 100, currency: 'KZT' }, { amount: 2, currency: 'USD', rate: 450 }, { amount: 5, currency: 'KZT', status: 'closed' }])).toBe(1000)
   })
   it('остаток копится; рекомендуемые дивиденды = прибыль − развитие и резерв − перерасход − благотворительность', () => {
     const fake = (key, net, dev, res, devFact) => ({ key, partial: false, fp: { netProfit: { fact: net }, rows: [

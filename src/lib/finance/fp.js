@@ -64,7 +64,7 @@ export function buildFp({ entries, level, period, revenueCats }) {
     to,
     prorate,
     // План выручки — средняя выручка версии; неделя и идущий месяц — долей прошедших дней.
-    revenue: { ...line(level.revenue * spanShare(from, to), revenue), ops: rev.ops },
+    revenue: { ...line(level.revenue * spanShare(from, to), revenue), gross: rev.gross, acquiring: rev.acquiring, ops: rev.ops },
     rows,
     margin: line(marginPlan, marginFact),
     netProfit: line(netPlan, netFact),
@@ -78,7 +78,9 @@ export function buildFp({ entries, level, period, revenueCats }) {
 }
 
 /**
- * Ряды для графика и подсказок: по месяцам и по неделям.
+ * Ряды для графика и подсказок: по месяцам, нарастающим итогом с 1-го числа на конец каждой недели
+ * (главный недельный вид, ТЗ: план = выручка с начала месяца × доли уровня) и по отдельным неделям
+ * (справочно: внутри недели закупки скачут).
  * @param levelFor (month) → computeLevel(...) версии месяца
  */
 export function buildSeries({ entries, levelFor, firstMonth, today, revenueCats }) {
@@ -99,6 +101,7 @@ export function buildSeries({ entries, levelFor, firstMonth, today, revenueCats 
   })
   const months = []
   const weeks = []
+  const mtd = []
   for (const m of monthsBetween(`${firstMonth}-01`, `${cur}-01`)) {
     const level = levelFor(m)
     if (!level) continue
@@ -108,9 +111,11 @@ export function buildSeries({ entries, levelFor, firstMonth, today, revenueCats 
       if (w.from > String(today).slice(0, 10)) break
       const wTo = w.to > String(today).slice(0, 10) ? String(today).slice(0, 10) : w.to
       weeks.push(point(buildFp({ entries, level, period: { from: w.from, to: wTo, prorate: true }, revenueCats }), w.key, w.label, wTo !== w.to))
+      const mon = w.label.split(' ').pop()
+      mtd.push(point(buildFp({ entries, level, period: { from: `${m}-01`, to: wTo, prorate: true }, revenueCats }), w.key, `1–${Number(wTo.slice(8, 10))} ${mon}`, wTo !== w.to))
     }
   }
-  return { months, weeks }
+  return { months, weeks, mtd }
 }
 
 /**
@@ -193,3 +198,38 @@ export function indicators({ points, level, settings = {}, debt = false, avgReve
   }
   return { current: cur ?? null, previous: prev ?? null, hints: out }
 }
+
+/**
+ * «Обязательства по открытым заказам» (ТЗ; информационно, в факт не входит): по открытым сделкам
+ * с предоплатой, где изделие ещё не выдано (нет акта, сделка не закрыта), — сколько ещё уйдёт на
+ * производство: сумма сделки × % фонда производства уровня − уже оплаченное на производство по сделке;
+ * меньше нуля — 0.
+ * @param projects adesk_projects (type, act_date, archived, finished, deal_amount)
+ */
+export function openOrders({ entries, projects, level }) {
+  const pct = level ? ratioOf(level, 'purchases') : 0
+  const by = new Map()
+  for (const e of entries) {
+    const pid = Number(e.t.project_id)
+    if (e.planned || !pid) continue
+    const b = by.get(pid) ?? { prepaid: 0, paid: 0 }
+    if (e.kind === 'income') b.prepaid += e.c.amount
+    else if (e.kind === 'refund') b.prepaid -= e.c.amount
+    else if (e.kind === 'expense') for (const p of e.parts) if (p.fundKey === 'purchases') b.paid += p.amount
+    by.set(pid, b)
+  }
+  const list = projects
+    .filter((p) => p.type === 'deal' && !p.archived && !p.finished && !p.act_date)
+    .map((p) => {
+      const b = by.get(Number(p.id)) ?? { prepaid: 0, paid: 0 }
+      const amount = Number(p.deal_amount) || b.prepaid
+      return { id: Number(p.id), name: p.name, amount, prepaid: b.prepaid, paid: b.paid, need: Math.max(0, amount * pct - b.paid) }
+    })
+    .filter((x) => x.prepaid > 0.5)
+    .sort((a, b) => b.need - a.need)
+  return { pct, total: list.reduce((a, x) => a + x.need, 0), count: list.length, list, top: list.slice(0, 10) }
+}
+
+/** Деньги на счетах Adesk сейчас, ₸ (валютные — по курсу счёта). */
+export const cashNow = (accounts) =>
+  accounts.filter((a) => a.status !== 'closed').reduce((s, a) => s + (Number(a.amount) || 0) * (a.currency === 'KZT' ? 1 : Number(a.rate) || 0), 0)

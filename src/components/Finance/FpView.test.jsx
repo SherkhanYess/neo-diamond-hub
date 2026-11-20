@@ -22,7 +22,7 @@ const sp = (s) => s.replace(/\s/g, ' ')
 const fp = (ownerOk) =>
   render(
     <MemoryRouter>
-      <FpView series={series} level={null} levelDraft ownerOk={ownerOk} owner={owner} hints={{ month: [{ key: 'growth', tone: 'good', state: 'Прибыль сильно растёт', todo: 'Экономить' }], week: [] }} refs={refs} actRevenue={() => 50000000} onOpenLevel={() => {}} />
+      <FpView series={series} level={null} levelDraft ownerOk={ownerOk} owner={owner} hints={{ month: [{ key: 'growth', tone: 'good', state: 'Прибыль сильно растёт', todo: 'Экономить' }], week: [] }} refs={refs} actRevenue={() => 50000000} orders={{ pct: 0.45, total: 3000000, count: 5, list: [], top: [] }} cash={20000000} onOpenLevel={() => {}} />
     </MemoryRouter>
   )
 
@@ -32,9 +32,10 @@ describe('ФП план/факт', () => {
     fireEvent.change(screen.getByLabelText('Период'), { target: { value: '2026-10' } })
     const text = sp(document.body.textContent)
     expect(text).toContain('Прибыль сильно растёт')
-    expect(text).toContain('26 414 432') // план закупок
+    expect(text).toContain('26 435 694') // план фонда производства
     expect(text).toContain('25 474 922') // факт закупок
-    expect(text).toContain('+939 510')
+    expect(text).toContain('+960 772')
+    expect(text).toContain('Обязательства по открытым заказам')
     expect(text).toContain('Где дыра')
     expect(text).toContain('Фонд сдельной ЗП')
     expect(text).toContain('Рекомендуемые дивиденды месяца')
@@ -51,8 +52,10 @@ describe('ФП план/факт', () => {
   })
   it('недели', () => {
     fp(true)
-    fireEvent.click(screen.getByText('По неделям'))
+    fireEvent.click(screen.getByText('Отдельная неделя'))
     expect(sp(document.body.textContent)).toMatch(/неделя 16–22 ноя — идёт/)
+    fireEvent.click(screen.getByText('С начала месяца'))
+    expect(sp(document.body.textContent)).toMatch(/с начала месяца: 1–20 ноя — идёт/)
   })
 })
 
@@ -63,7 +66,7 @@ describe('Уровень необходимости', () => {
     const onApprove = vi.fn()
     render(<LevelView versions={[version]} selectedId="v1" onSelect={() => {}} calc={() => ({ level: L, avg })} ownerOk people={new Map()} onCreate={vi.fn()} onSave={onSave} onApprove={onApprove} onDelete={vi.fn()} busy={false} />)
     const text = sp(document.body.textContent)
-    expect(text).toContain('54 586 534')
+    expect(text).toContain('54 414 290')
     expect(text).toContain('Остаток 0')
     expect(text).toContain('Фонд благотворительности')
     fireEvent.click(screen.getByText('Утвердить'))

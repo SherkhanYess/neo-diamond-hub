@@ -158,5 +158,5 @@ export async function saveFactSource(kind, id, source) {
 
 /** Сделки Adesk — для выручки по актам (справочно, рядом с «живыми деньгами»). */
 export async function loadProjects() {
-  return fetchAll(() => supabase.from('adesk_projects').select('id, type, name, act_date, deal_amount, created'))
+  return fetchAll(() => supabase.from('adesk_projects').select('id, type, name, act_date, deal_amount, created, archived, finished'))
 }

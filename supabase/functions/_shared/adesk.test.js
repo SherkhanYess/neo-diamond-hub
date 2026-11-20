@@ -51,5 +51,6 @@ describe('adesk', () => {
       .toMatchObject({ id: 5, type: 'deal', act_date: '2026-09-30', deal_amount: 900000, created: '2026-10-01', category: 'Конструктор (под заказ)' })
     expect(projectRow({ id: 6, name: 'x', created: '12.11.2026 10:15' }).created).toBe('2026-11-12')
     expect(projectRow({ id: 7, name: 'x' }).created).toBe(null)
+    expect(projectRow({ id: 8, name: 'x', isFinished: true }).finished).toBe(true)
   })
 })
