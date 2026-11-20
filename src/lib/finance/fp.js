@@ -1,6 +1,6 @@
 // ФП план/факт (ТЗ 20.11.2026, методика «ФП план/факт»).
 //
-// План = фактическая выручка периода × доли Уровня необходимости, действовавшего в этом периоде
+// План = фактическая выручка периода × доли эталона, действовавшего в этом периоде
 //        («пришло 58 млн — вот так они должны были разойтись»); все строки, включая постоянные, — долей.
 // Факт = у каждой строки свой источник (дата оплаты / начисления; см. layer.js).
 // Отклонение: у расходов план − факт (минус — перерасход), у выручки, маржи и прибыли факт − план
@@ -175,8 +175,8 @@ export function indicators({ points, level, settings = {}, debt = false, avgReve
   const cur = closed[closed.length - 1]
   const prev = closed[closed.length - 2]
   const out = []
-  if (level && level.dividends < 0) out.push({ key: 'level_negative', tone: 'bad', state: 'В Уровне необходимости остаток меньше 0', todo: 'Сначала резать расходы, если нельзя — развитие и резерв, в последнюю очередь дивиденды' })
-  if (debt) out.push({ key: 'debt', tone: 'warn', state: 'Появился долг, кредит или рассрочка', todo: 'Завести фонд долгов и пересчитать Уровень необходимости: долг уменьшает прибыль с первого дня' })
+  if (level && level.dividends < 0) out.push({ key: 'level_negative', tone: 'bad', state: 'В эталоне остаток меньше 0', todo: 'Сначала резать расходы, если нельзя — развитие и резерв, в последнюю очередь дивиденды' })
+  if (debt) out.push({ key: 'debt', tone: 'warn', state: 'Появился долг, кредит или рассрочка', todo: 'Завести фонд долгов и пересчитать эталон: долг уменьшает прибыль с первого дня' })
   if (cur && prev) {
     const g = div(cur.netFact - prev.netFact, Math.abs(prev.netFact))
     const revUp = cur.revenue > prev.revenue
@@ -194,7 +194,7 @@ export function indicators({ points, level, settings = {}, debt = false, avgReve
     }
   }
   if (level && avgRevenue != null && level.revenue && Math.abs(avgRevenue - level.revenue) / level.revenue > recalc) {
-    out.push({ key: 'recalc', tone: 'warn', state: `Средняя выручка ${Math.round(avgRevenue).toLocaleString('ru-RU')} ₸ ушла от версии больше чем на ${Math.round(recalc * 100)}%`, todo: 'Пересчитать Уровень необходимости' })
+    out.push({ key: 'recalc', tone: 'warn', state: `Средняя выручка ${Math.round(avgRevenue).toLocaleString('ru-RU')} ₸ ушла от версии больше чем на ${Math.round(recalc * 100)}%`, todo: 'Пересчитать эталон' })
   }
   return { current: cur ?? null, previous: prev ?? null, hints: out }
 }

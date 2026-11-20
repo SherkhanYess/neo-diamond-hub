@@ -4,7 +4,7 @@ import { money } from '../../lib/format'
 import ProfitChart from './ProfitChart'
 
 // ФП план/факт: график чистой прибыли (главное), подсказка по положению графика, «Где дыра»,
-// таблица план · факт · отклонение по строкам Уровня необходимости, фонды владельца.
+// таблица план · факт · отклонение по строкам эталона, фонды владельца.
 const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 const MON_S = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 const BLOCK = { variable: 'Прямые переменные затраты', management: 'Расходы управления', fixed: 'Условно-постоянные расходы' }
@@ -73,8 +73,8 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
     <>
       {levelDraft && (
         <div className="fin__warn">
-          План считается по черновику Уровня необходимости — он ещё не утверждён.
-          <button onClick={onOpenLevel}>Открыть Уровень необходимости</button>
+          План считается по черновику эталона — он ещё не утверждён.
+          <button onClick={onOpenLevel}>Открыть эталон</button>
         </div>
       )}
 
@@ -118,7 +118,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         </p>
       )}
       <div className="fin__cards">
-        <Card label="Выручка (живые деньги − эквайринг)" value={fp.revenue.fact} hint={`уровень ${money(fp.revenue.plan)} · эквайринг ${money(fp.revenue.acquiring)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
+        <Card label="Выручка (живые деньги − эквайринг)" value={fp.revenue.fact} hint={`эталон ${money(fp.revenue.plan)} · эквайринг ${money(fp.revenue.acquiring)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
         <Card label="Маржа" value={fp.margin.fact} hint={`план ${money(fp.margin.plan)}`} tone={fp.margin.dev < 0 ? 'bad' : 'good'} />
         <Card label="Чистая прибыль" value={fp.netProfit.fact} hint={`план ${money(fp.netProfit.plan)} · ${pc(fp.profitability.fact)} (план ${pc(fp.profitability.plan)})`} tone={fp.netProfit.dev < 0 ? 'bad' : 'good'} />
         {ownerOk && <Card label="Остаток" value={fp.remainder.fact} hint="прибыль − фонды владельца" />}
@@ -162,7 +162,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
             </tr>
           </thead>
           <tbody>
-            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов за вычетом эквайринга (ДДС); план — средняя выручка уровня" />
+            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов за вычетом эквайринга (ДДС); план — средняя выручка эталона" />
             {['variable', 'management', 'fixed'].map((b) => {
               const rows = costs.filter((r) => r.block === b)
               if (!rows.length) return null
@@ -192,7 +192,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         </table>
       </div>
       <p className="fin__legend">
-        План = выручка периода × доли Уровня необходимости{level?.version ? `, версия от ${new Date(level.version.created_at).toLocaleDateString('ru-RU')}` : ''}. Отклонение: у расходов план − факт (минус — перерасход),
+        План = выручка периода × доли эталона{level?.version ? `, версия от ${new Date(level.version.created_at).toLocaleDateString('ru-RU')}` : ''}. Отклонение: у расходов план − факт (минус — перерасход),
         у выручки, маржи и прибыли — факт − план. Клик по факту — операции Adesk.
       </p>
 

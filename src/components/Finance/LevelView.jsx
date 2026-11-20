@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { money } from '../../lib/format'
 
-// Уровень необходимости: версии (дата, кто, причина, утверждена), вводы — поля (жёлтые, как в таблице
+// Эталон — идеальная картина по расходам (владелец 20.11.2026): распределение среднего дохода по фондам,
+// остаток 0. Версии (дата, кто, причина, утверждена), вводы — поля (жёлтые, как в таблице
 // Махача), формулы — текст. Черновик правится; утверждённая версия не меняется — для изменений
 // «Пересчитать» создаёт новую.
 const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
@@ -46,7 +47,7 @@ export default function LevelView({ versions, selectedId, onSelect, calc, ownerO
   const v = versions.find((x) => x.id === selectedId) ?? versions[0]
   const [open, setOpen] = useState(() => new Set(['salaries', 'rent']))
   const [recalc, setRecalc] = useState(null)
-  if (!v) return <div className="v2__banner">Версий Уровня необходимости ещё нет.</div>
+  if (!v) return <div className="v2__banner">Версий эталона ещё нет.</div>
   const { level: L, avg } = calc(v)
   const draft = v.status === 'draft'
   const inputs = v.inputs ?? {}

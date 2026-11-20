@@ -160,3 +160,61 @@ export async function saveFactSource(kind, id, source) {
 export async function loadProjects() {
   return fetchAll(() => supabase.from('adesk_projects').select('id, type, name, act_date, deal_amount, created, archived, finished'))
 }
+
+// ------------------------------------------------------------------ Уровень необходимости (помесячный: выручка — результат)
+
+const monthDate = (month) => `${month}-01`
+
+/**
+ * Уровень необходимости — один, без месяцев (решение владельца 20.11.2026): идеальная картина по
+ * доходам — сколько выручки нужно, чтобы покрыть дивиденды, развитие и все фонды. Хранится последней
+ * записью fin_models (ноябрь 2026: 100 млн).
+ */
+export async function loadNeed() {
+  return must(await supabase.from('fin_models').select('*').order('month', { ascending: false }).limit(1).maybeSingle())
+}
+
+export async function saveModel(month, patch, actorId = null) {
+  return must(
+    await supabase
+      .from('fin_models')
+      .update({ ...patch, updated_at: new Date().toISOString(), updated_by: actorId })
+      .eq('month', monthDate(month))
+      .select()
+      .single()
+  )
+}
+
+/** План выручки из «Планирования»: утверждённые коммерческие планы месяца (последняя версия). */
+export async function loadPlanningRevenue(month) {
+  const { data, error } = await supabase
+    .from('plans')
+    .select('brand_id, branch_id, version, computed')
+    .eq('kind', 'commerce')
+    .eq('status', 'approved')
+    .eq('month', monthDate(month))
+  if (error || !data?.length) return null
+  const latest = new Map()
+  for (const p of data) {
+    const k = `${p.brand_id}|${p.branch_id}`
+    if (!latest.has(k) || latest.get(k).version < p.version) latest.set(k, p)
+  }
+  return [...latest.values()].reduce((a, p) => a + (Number(p.computed?.grandTotal?.revenue) || 0), 0)
+}
+
+/** Сделки Adesk и закрытые сделки amoCRM около месяца — для подсчёта продаж. */
+export async function loadSalesRefs(month) {
+  const projects = await fetchAll(() => supabase.from('adesk_projects').select('id, type, name, act_date, deal_amount, created'))
+  const from = new Date(`${month}-01T00:00:00Z`)
+  const lo = new Date(from.getTime() - 15 * 86400000).toISOString().slice(0, 10)
+  const hi = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 15)).toISOString().slice(0, 10)
+  let amo = []
+  try {
+    amo = await fetchAll(() =>
+      supabase.from('deals').select('sale_at, revenue').gte('sale_at', lo).lte('sale_at', hi).not('revenue', 'is', null).eq('is_ignored', false)
+    )
+  } catch {
+    amo = [] // без права на отчёты сверка с amoCRM просто не показывается
+  }
+  return { projects, amo: amo.map((d) => ({ sale_at: String(d.sale_at).slice(0, 10), revenue: Number(d.revenue) })) }
+}

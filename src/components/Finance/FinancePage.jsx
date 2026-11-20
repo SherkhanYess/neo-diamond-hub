@@ -23,6 +23,7 @@ import { nextMonth } from '../../lib/finance/opening'
 import DdsTable from './DdsTable'
 import FpView from './FpView'
 import LevelView from './LevelView'
+import NeedView from './NeedView'
 import './Finance.css'
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
@@ -36,7 +37,8 @@ const FIRST = '2026-07' // копия Adesk — с 1 июля 2026 (истори
 const LOAN_CATS = new Set([576824, 1469456]) // «Кредит», «Полученные займы»
 const TABS = [
   { key: 'fp', label: 'ФП план/факт' },
-  { key: 'level', label: 'Уровень необходимости' },
+  { key: 'need', label: 'Уровень необходимости' },
+  { key: 'level', label: 'Эталон' },
   { key: 'dds', label: 'ДДС по фондам' },
 ]
 const readTab = () => {
@@ -48,8 +50,9 @@ const readTab = () => {
   }
 }
 
-// Вкладка «Финансы»: ФП план/факт (главное — график чистой прибыли), Уровень необходимости (версии)
-// и ДДС по фондам. Все три читают один слой данных Adesk (src/lib/finance/layer.js). Учёт общий
+// Вкладка «Финансы»: ФП план/факт (главное — график чистой прибыли), Уровень необходимости (идеальная
+// картина по доходам: сколько нужно выручки, один), Эталон (идеальная картина по расходам: распределение
+// среднего дохода по фондам, версии — по нему считается план ФП) и ДДС по фондам. Все три читают один слой данных Adesk (src/lib/finance/layer.js). Учёт общий
 // на компанию — переключатель бренда здесь не действует.
 export default function FinancePage() {
   const { profile, caps } = useSession()
@@ -237,6 +240,7 @@ export default function FinancePage() {
           onOpenLevel={() => choose('level')}
         />
       )}
+      {calc && tab === 'need' && <NeedView refs={base.refs} txs={base.txs} actorId={profile?.id ?? null} />}
       {calc && tab === 'level' && (
         <LevelView
           versions={sortedLevels}
