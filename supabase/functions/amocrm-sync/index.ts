@@ -355,6 +355,13 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
   return { deal, events }
 }
 
+// Двойник Wazzup: «Заявка от (…)» с тегом «WZ (…)»; настоящая сделка того же контакта создана в
+// пределах TWIN_SECONDS (номера рядом: кандидаты ищем в пределах TWIN_GAP номеров).
+const TWIN_GAP = 1000
+const TWIN_SECONDS = 120
+const isWzTwinName = (l: Lead) =>
+  /^Заявка от \(/.test(String((l as any).name ?? '')) && ((l as any)._embedded?.tags ?? []).some((t: any) => /^WZ \(/.test(String(t.name ?? '')))
+
 // ------------------------------------------------------------------ write
 async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ctx) {
   const since = cfg.since ? Date.parse(cfg.since) / 1000 : 0
@@ -390,20 +397,48 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
     return (cs.find((c: any) => c.is_main) ?? cs[0])?.id ?? null
   }
   const contactIds = [...new Set(tracked.map(mainContact).filter(Boolean))] as number[]
-  const firstLead = new Map<number, number>()
+  const leadsOf = new Map<number, number[]>()
   for (let i = 0; i < contactIds.length; i += 50) {
     const r = await ctx.get('contacts', { 'filter[id]': contactIds.slice(i, i + 50), with: 'leads', limit: 250 })
-    for (const c of r?._embedded?.contacts ?? []) {
-      const ls = (c._embedded?.leads ?? []).map((x: any) => Number(x.id))
-      if (ls.length) firstLead.set(c.id, Math.min(...ls))
+    for (const c of r?._embedded?.contacts ?? []) leadsOf.set(c.id, (c._embedded?.leads ?? []).map((x: any) => Number(x.id)))
+  }
+
+  // Двойники Wazzup (11–20.11.2026): на один новый WhatsApp-чат Wazzup создавал «Заявка от (Имя)»
+  // с тегом «WZ (…)», а amoCRM — свою сделку из того же чата (номер на 1–5 больше; к ней привязан
+  // чат, в неё пишутся код обращения и UTM). Двойник не считаем (is_ignored), первым обращением
+  // клиента остаётся настоящая сделка. Признак — время создания (номера в загруженный момент
+  // расходятся на сотни).
+  const info = new Map<number, Lead>(tracked.map((l) => [l.id, l]))
+  const near = (c: number | null, id: number) => (c ? (leadsOf.get(c) ?? []).filter((x) => x !== id && Math.abs(x - id) <= TWIN_GAP) : [])
+  const unknown = [...new Set(tracked.flatMap((l) => near(mainContact(l), l.id)).filter((id) => !info.has(id)))]
+  for (let i = 0; i < unknown.length; i += 50) {
+    const r = await ctx.get('leads', { 'filter[id]': unknown.slice(i, i + 50), limit: 250 })
+    for (const l of r?._embedded?.leads ?? []) info.set(l.id, l)
+  }
+  const twinIds = new Set<number>()
+  for (const [c, ls] of leadsOf) {
+    for (const id of ls) {
+      const l = info.get(id)
+      if (!l || !isWzTwinName(l)) continue
+      const real = ls.some((x) => {
+        const o = x !== id ? info.get(x) : undefined
+        return !!o && !isWzTwinName(o) && Math.abs(Number(o.created_at) - Number(l.created_at)) <= TWIN_SECONDS
+      })
+      if (real) twinIds.add(id)
     }
+  }
+  const firstLead = new Map<number, number>()
+  for (const [c, ls] of leadsOf) {
+    const real = ls.filter((id) => !twinIds.has(id))
+    if (real.length) firstLead.set(c, Math.min(...real))
   }
 
   const mapped = tracked.map((l) => {
     const m = mapLead(l, byLead.get(l.id) ?? [], cfg, ctx)
     const contact = mainContact(l)
     const first = contact ? firstLead.get(contact) : undefined
-    Object.assign(m.deal, { contact_id: contact, is_unique: first == null || first >= l.id })
+    const twin = twinIds.has(l.id)
+    Object.assign(m.deal, { contact_id: contact, is_unique: !twin && (first == null || first >= l.id), ...(twin ? { is_ignored: true } : {}) })
     return m
   })
   const { data: saved, error } = await db
