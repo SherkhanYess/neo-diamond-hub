@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { prepareRules } from './classify.js'
 import { buildDds } from './dds.js'
-import { sheetMonth } from './sheet.js'
+import { sheetMonth, fpMonth } from './sheet.js'
+import { buildEntries } from './layer.js'
 import data from './fixtures/fp-2026.json'
 
 const R = prepareRules(data)
@@ -30,5 +31,23 @@ describe('ДДС → лист «Движение денег»', () => {
     const team = s.rows.find((r) => r.match === 'Тимбилдинг')
     expect(team).toMatchObject({ fund: 'Фонд развития', label: 'Тимбилдинг' })
     expect(s.rows.find((r) => r.match === 'нал')).toMatchObject({ exact: true })
+  })
+})
+
+
+describe('факт для листа «фп планфакт мес»', () => {
+  const E = buildEntries(data.txs, R)
+  it('октябрь: выручка без эквайринга, расходы по источнику строки', () => {
+    const m = fpMonth(E, '2026-10', { today: '2026-11-23', revenueCats: [1469454, 1469455] })
+    expect(m).toMatchObject({ title: 'ОКТЯБРЬ', to: '2026-10-31', partial: false })
+    expect(m.revenue).toBeCloseTo(57775617, -1)
+    const v = (k) => m.rows.find((r) => r.key === k)
+    expect(v('purchases').date).toBeCloseTo(25474922, -1) // по оплате
+    expect(v('taxes').accrual).toBeCloseTo(508475, -1) // начислено за октябрь
+    expect(v('taxes').date).toBeCloseTo(838475, -1) // оплачено в октябре (налог за сентябрь)
+    expect(m.rows.some((r) => ['dividends', 'charity', 'development', 'reserve'].includes(r.key))).toBe(false) // фонды владельца — % в листе
+  })
+  it('идущий месяц — по сегодня', () => {
+    expect(fpMonth(E, '2026-11', { today: '2026-11-20', revenueCats: [] })).toMatchObject({ to: '2026-11-20', partial: true })
   })
 })

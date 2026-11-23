@@ -6,6 +6,8 @@
 // Нет такой строки — скрипт таблицы вставит её в конец статей фонда (fund — начало названия фонда),
 // чтобы сумма фонда в листе сходилась с хабом.
 
+import { factsOf, revenueOf, monthEnd } from './layer.js'
+
 /** Строка фонда в листе (начало названия). */
 export const SHEET_FUNDS = {
   taxes: 'Фонд налогов',
@@ -147,5 +149,56 @@ export function sheetMonth(dds) {
     days,
     rows: [...rows.values()].map((r) => ({ ...r, values: days.map((d) => round(r.values[d])) })),
     unmapped,
+  }
+}
+
+// ------------------------------------------------------------------ лист «фп планфакт мес»
+// ФП план/факт в Google-таблице (владелец 23.11.2026): правила задаёт ТАБЛИЦА, а не хаб.
+// План там — проценты эталона листа (столбец D) × выручка или маржа, план выручки = факт выручки,
+// фонды владельца — процент от маржи и в плане, и в факте. Откуда брать факт — столбец B листа
+// («ДДС» / «По начислению»). Поэтому мы отдаём только сырьё: по каждому фонду сумму месяца
+// по дате оплаты и по дате начисления; скрипт листа сам выбирает по столбцу B.
+// Из хаба берётся только разнесение операций Adesk по фондам.
+
+/** Строка листа (начало названия в столбце A) ← ключ фонда хаба. */
+export const FP_SHEET_ROWS = {
+  taxes: 'Фонд налогов',
+  pct_sales: 'Фонд ЗП процент',
+  piece: 'Фонд сдельной',
+  purchases: 'Фонд закупок',
+  transport: 'Фонд транспортных',
+  ads: 'Фонд рекламы',
+  debts: 'Фонд оплаты долгов',
+  rent: 'Фонд аренды',
+  utilities: 'Фонд коммунальных',
+  salaries: 'Фонд оплаты труда',
+  other: 'Фонд прочих',
+}
+
+const withSource = (entries, source) => entries.map((e) => (e.parts.length ? { ...e, parts: e.parts.map((p) => ({ ...p, source })) } : e))
+
+/**
+ * Сырьё месяца для листа ФП. Идущий месяц — по сегодняшний день.
+ * @returns { month, title, to, partial, revenue, rows: [{ key, match, date, accrual }] }
+ */
+export function fpMonth(entries, month, { today, revenueCats }) {
+  const end = monthEnd(month)
+  const to = String(today).slice(0, 10) < end ? String(today).slice(0, 10) : end
+  const byDate = factsOf(withSource(entries, 'date'), `${month}-01`, to)
+  const byAccrual = factsOf(withSource(entries, 'accrual'), `${month}-01`, to)
+  const rev = revenueOf(entries, `${month}-01`, to, revenueCats)
+  const round = (v) => Math.round(v * 100) / 100
+  return {
+    month,
+    title: MONTHS[Number(month.slice(5, 7)) - 1],
+    to,
+    partial: to !== end,
+    revenue: round(rev.sum),
+    rows: Object.entries(FP_SHEET_ROWS).map(([key, match]) => ({
+      key,
+      match,
+      date: round(byDate.funds.get(key)?.total ?? 0),
+      accrual: round(byAccrual.funds.get(key)?.total ?? 0),
+    })),
   }
 }

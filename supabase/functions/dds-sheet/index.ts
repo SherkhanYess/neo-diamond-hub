@@ -1,12 +1,14 @@
-// Edge Function: ДДС по фондам для листа «Движение денег» Google-таблицы владельца.
-// Только чтение. Забирает скрипт таблицы (Apps Script, раз в час): GET ?key=…&from=YYYY-MM.
+// Edge Function: ДДС по фондам для листа «Движение денег» Google-таблицы владельца,
+// а с ?kind=fp — факт расходов для листа «фп планфакт мес» (план там — проценты эталона листа).
+// Только чтение. Забирает скрипт таблицы (Apps Script, раз в час): GET ?key=…&from=YYYY-MM[&kind=fp].
 // Ключ — секрет DDS_SHEET_KEY; отдаёт только ДДС (то же, что видно в листе).
 // Разнесение — тем же движком, что вкладка «Финансы» (src/lib/finance, деплоится в _shared/finance).
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { prepareRules } from '../_shared/finance/classify.js'
 import { buildDds } from '../_shared/finance/dds.js'
 import { versionFor, okladOf } from '../_shared/finance/level.js'
-import { sheetMonth } from '../_shared/finance/sheet.js'
+import { sheetMonth, fpMonth } from '../_shared/finance/sheet.js'
+import { buildEntries } from '../_shared/finance/layer.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
@@ -28,6 +30,17 @@ async function all(db: any, table: string, cols: string, filter?: (q: any) => an
     if (!data || data.length < 1000) break
   }
   return out
+}
+
+/** Начало месяца перед from: выплаты за месяц часто проходят в следующем, а начисление — нужно. */
+function prevMonthStart(from: string) {
+  let [y, m] = from.split('-').map(Number)
+  m -= 1
+  if (m < 1) {
+    m = 12
+    y -= 1
+  }
+  return `${y}-${String(m).padStart(2, '0')}-01`
 }
 
 function months(from: string, to: string) {
@@ -66,8 +79,9 @@ Deno.serve(async (req) => {
     const txs = await all(
       db,
       'adesk_transactions',
-      'id, date, related_date, type, amount, amount_kzt, account_id, category_id, project_id, is_transfer, description, contractor, is_planned, parts',
-      (q) => q.gte('date', `${from}-01`).eq('is_planned', false).order('date').order('id'),
+      'id, date, related_date, type, amount, amount_kzt, account_id, category_id, project_id, is_transfer, description, contractor, is_planned, confirm_accrual, parts',
+      // ДДС — только проведённые; ФП — и плановые с подтверждённым начислением (по дате начисления).
+      (q) => q.gte('date', `${prevMonthStart(from)}`).order('date').order('id'),
     )
     const pids = [...new Set(txs.map((t) => t.project_id).filter(Boolean))]
     const projects = new Map<number, any>()
@@ -81,8 +95,18 @@ Deno.serve(async (req) => {
       t.project_name = p?.name ?? null
     }
     const now = new Date(Date.now() + 5 * 3600000) // Алматы
-    const out = months(from, now.toISOString().slice(0, 7)).map((month) =>
-      sheetMonth(buildDds({ month, txs, R, opening: 0, okladByItem: okladOf(versionFor(levels, month)) })),
+    const list = months(from, now.toISOString().slice(0, 7))
+    if (url.searchParams.get('kind') === 'fp') {
+      const { data: fs } = await db.from('fin_settings').select('config').eq('id', 1).maybeSingle()
+      const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
+      const okl = (m: string) => okladOf(versionFor(levels, m))
+      const entries = buildEntries(txs, R, { okladFor: (p: any, m: string) => okl(m)?.get(R.itemById.get(p.item_id)?.key) })
+      const out = list.map((month) => fpMonth(entries, month, { today: now.toISOString().slice(0, 10), revenueCats }))
+      return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out })
+    }
+    const live = txs.filter((t) => !t.is_planned)
+    const out = list.map((month) =>
+      sheetMonth(buildDds({ month, txs: live, R, opening: 0, okladByItem: okladOf(versionFor(levels, month)) })),
     )
     return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out })
   } catch (e) {

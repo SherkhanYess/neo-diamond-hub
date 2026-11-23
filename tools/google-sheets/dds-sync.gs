@@ -53,6 +53,7 @@ function syncDds() {
   } finally {
     lock.releaseLock()
   }
+  syncFp() // лист «фп планфакт мес» — тем же запуском
 }
 
 function fmt(v) {
@@ -160,4 +161,99 @@ function insertIntoFund(sh, col, spec) {
 
 function norm(s) {
   return String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+// ================================================================== лист «фп планфакт мес»
+// Правила — из самой таблицы (владелец 23.11.2026):
+//   • план выручки = факт выручки (таблица контролирует расходы);
+//   • план расходов = проценты эталона (столбец D «ЦЕЛЬ») × выручка или маржа — формулы листа;
+//   • факт расходов — абсолютные суммы из Adesk; откуда брать — столбец B («ДДС» / «По начислению»);
+//     процент факта — формулой;
+//   • фонды владельца (дивиденды, благотворительность, развитие, резерв) — процент × маржа
+//     и в плане, и в факте.
+// Блок месяца — 5 столбцов: название · План · ЦЕЛЬ % · Факт · % факта. Первый — «ОКТЯБРЬ» (E:I).
+// Нового месяца нет — блок копируется с октября, проценты ЦЕЛИ берутся из столбца D на этот момент
+// (смена эталона старые месяцы не переписывает).
+const FP_SHEET_PREFIX = 'фп план'
+const FP_FIRST_MONTH = '2026-10'
+const FP_FIRST_COL = 5 // E
+const FP_OWNER = ['фонд дивидендов', 'фонд благотворительности', 'фонд развития', 'резервный фонд']
+
+function syncFp() {
+  const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
+  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${FP_FIRST_MONTH}&kind=fp`, { muteHttpExceptions: true })
+  const body = JSON.parse(res.getContentText())
+  if (!body.ok) throw new Error(`Хаб ответил: ${body.error || res.getResponseCode()}`)
+  const ss = SpreadsheetApp.getActive()
+  const sh = ss.getSheets().find((s) => norm(s.getName()).indexOf(FP_SHEET_PREFIX) === 0)
+  if (!sh) throw new Error('Нет листа «фп планфакт мес»')
+  const lock = LockService.getDocumentLock()
+  lock.waitLock(30000)
+  try {
+    const last = lastRowOf(sh)
+    const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
+    const src = sh.getRange(1, 2, last, 1).getValues().map((x) => norm(x[0]))
+    const rowOf = (prefix) => labels.findIndex((l, i) => i >= 2 && l.indexOf(norm(prefix)) === 0) + 1
+    const R = {
+      revenue: rowOf('выручка'),
+      variable: rowOf('прямые переменные'),
+      margin: rowOf('маржа'),
+      rest: rowOf('остаток'),
+      profit: rowOf('прибыль'),
+    }
+    const variableRows = ['фонд налогов', 'фонд зп процент', 'фонд сдельной', 'фонд закупок', 'фонд транспортных'].map(rowOf).filter(Boolean)
+    const ownerRows = FP_OWNER.map(rowOf).filter(Boolean)
+    const marginRows = labels.map((l, i) => i + 1).filter((r) => r > R.margin && r < R.rest && /^фонд |^резервный фонд/.test(labels[r - 1]))
+    let col = FP_FIRST_COL
+    const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
+    for (const m of body.months) {
+      fpBlock(sh, col, m, R, last)
+      // Формулы листа по правилам (только наши ячейки: план выручки, факт владельца, % факта, итоги).
+      const F = col + 1
+      const H = col + 3
+      const I = col + 4
+      sh.getRange(R.revenue, F).setFormulaR1C1('=RC[2]') // план выручки = факт
+      for (const r of ownerRows) sh.getRange(r, H).setFormulaR1C1(`=RC[-1]*R${R.margin}C`) // владелец: % × маржа факта
+      for (const r of variableRows.concat([R.revenue, R.variable])) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
+      for (const r of marginRows) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
+      if (R.margin) sh.getRange(R.margin, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
+      // Остаток и прибыль — те же формулы, что в эталоне (столбец C), для плана и факта.
+      for (const r of [R.rest, R.profit]) {
+        const f = r && sh.getRange(r, 3).getFormulaR1C1()
+        if (f) {
+          sh.getRange(r, F).setFormulaR1C1(f)
+          sh.getRange(r, H).setFormulaR1C1(f)
+        }
+      }
+      if (R.profit) sh.getRange(R.profit, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
+      // Факт: выручка и расходы — значения, источник по столбцу B.
+      sh.getRange(R.revenue, H).setValue(m.revenue)
+      for (const x of m.rows) {
+        const r = rowOf(x.match)
+        if (!r) continue
+        sh.getRange(r, H).setValue(/начисл/.test(src[r - 1]) ? x.accrual : x.date)
+      }
+      sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · месяц идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
+      col += 5
+    }
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+/** Блок месяца есть? Нет — копия блока октября, проценты ЦЕЛИ — из столбца D сейчас. */
+function fpBlock(sh, col, m, R, last) {
+  if (norm(sh.getRange(1, col).getValue()) === norm(m.title)) return
+  if (sh.getMaxColumns() < col + 4) sh.insertColumnsAfter(sh.getMaxColumns(), col + 4 - sh.getMaxColumns())
+  sh.getRange(1, FP_FIRST_COL, last, 5).copyTo(sh.getRange(1, col, last, 5))
+  sh.getRange(1, col).setValue(m.title)
+  // ЦЕЛЬ %: где в блоке-образце стоит число — подставить текущий процент эталона (D).
+  const tpl = sh.getRange(1, FP_FIRST_COL + 2, last, 1).getValues()
+  const d = sh.getRange(1, 4, last, 1).getValues()
+  const g = tpl.map((x, i) => [i >= 2 && typeof x[0] === 'number' && typeof d[i][0] === 'number' ? d[i][0] : x[0]])
+  sh.getRange(1, col + 2, last, 1).setValues(g)
+  // Факт нового месяца — пустой (формулы остаются).
+  const h = sh.getRange(3, col + 3, last - 2, 1)
+  const hf = h.getFormulas()
+  h.setValues(hf.map((x) => [x[0] && x[0].trim() !== '=' ? x[0] : '']))
 }
