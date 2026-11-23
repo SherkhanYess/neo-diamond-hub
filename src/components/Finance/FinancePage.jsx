@@ -12,21 +12,24 @@ import {
   deleteLevelDraft,
   loadFpSettings,
   loadProjects,
-  loadSheetEtalon,
+  loadEtalon,
+  saveEtalon,
+  saveFactSource,
 } from '../../lib/api/finance'
 import { listProfiles } from '../../lib/api/profiles'
 import { buildDds } from '../../lib/finance/dds'
 import { buildEntries } from '../../lib/finance/layer'
 import { levelAverages, computeLevel, versionFor, draftFrom, okladOf } from '../../lib/finance/level'
 import { buildSeries, ownerFunds, indicators, openOrders, cashNow } from '../../lib/finance/fp'
-import { parseSheetEtalon, etalonFor, okladsFromEtalon, withSheetSources } from '../../lib/finance/sheetEtalon'
+import { etalonFor, okladsFromEtalon, withSheetSources } from '../../lib/finance/sheetEtalon'
+import { computeEtalon } from '../../lib/finance/etalon'
 import { salesOf } from '../../lib/finance/sales'
 import { nextMonth } from '../../lib/finance/opening'
 import DdsTable from './DdsTable'
 import FpView from './FpView'
 import LevelView from './LevelView'
 import NeedView from './NeedView'
-import SheetEtalonView from './SheetEtalonView'
+import EtalonView from './EtalonView'
 import './Finance.css'
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
@@ -55,8 +58,9 @@ const readTab = () => {
 
 // Вкладка «Финансы»: ФП план/факт (главное — график чистой прибыли), Уровень необходимости (идеальная
 // картина по доходам: сколько нужно выручки, один), Эталон (идеальная картина по расходам) и ДДС по фондам.
-// Эталон — из Google-таблицы (лист «фп планфакт мес», решение владельца 23.11.2026: «принципы берутся
-// из таблицы»): по нему план ФП и оклады в ДДС. Расчёт эталона по Adesk (fin_levels) — только подсказка.
+// Эталон ведётся в хабе (fin_etalon, владелец 23.11.2026: «хаб — мастер-документ»; стартовая версия —
+// из Google-таблицы): по нему план ФП и оклады в ДДС, в таблицу он уходит раз в час (dds-sheet).
+// Расчёт эталона по средним Adesk (fin_levels) — только подсказка.
 // Все читают один слой данных Adesk (src/lib/finance/layer.js). Учёт общий на компанию — переключатель
 // бренда здесь не действует.
 export default function FinancePage() {
@@ -75,7 +79,7 @@ export default function FinancePage() {
   const today = todayIso()
 
   useEffect(() => {
-    Promise.all([loadFinanceRefs(), loadAllTxs(), loadLevels(), loadFpSettings(), loadProjects(), loadSheetEtalon()])
+    Promise.all([loadFinanceRefs(), loadAllTxs(), loadLevels(), loadFpSettings(), loadProjects(), loadEtalon()])
       .then(([refs, txs, lv, settings, projects, sh]) => {
         setBase({ refs, txs, settings, projects })
         setLevels(lv)
@@ -102,7 +106,7 @@ export default function FinancePage() {
   const calc = useMemo(() => {
     if (!base || !levels || sheet === undefined) return null
     const { refs, txs, settings, projects } = base
-    const et = parseSheetEtalon(sheet?.data)
+    const et = sheet ? computeEtalon(sheet.inputs, sheet.months) : null
     const etFor = (m) => etalonFor(et, m)
     const sheetOkl = okladsFromEtalon(et)
     const R = withSheetSources(refs.R, et) // «откуда факт» — столбец B таблицы
@@ -181,6 +185,18 @@ export default function FinancePage() {
       setBusy(false)
     }
   }
+  // Эталон: правка ввода — сразу пересчёт и сохранение (в таблицу уйдёт со следующей выгрузкой).
+  const onEtalon = (inputs) => {
+    setSheet((row) => ({ ...row, inputs }))
+    saveEtalon(inputs, profile?.id ?? null)
+      .then((row) => setSheet(row))
+      .catch((e) => setError(e.message))
+  }
+  const onSource = (key, source) => {
+    onEtalon({ ...sheet.inputs, sources: { ...sheet.inputs.sources, [key]: source } })
+    const f = base.refs.R.funds.find((x) => x.key === key)
+    if (f) saveFactSource('fund', f.id, source).catch((e) => setError(e.message))
+  }
   const onSave = (id, patch) => {
     setLevels((list) => list.map((x) => (x.id === id ? { ...x, ...patch } : x)))
     saveLevel(id, patch).catch((e) => setError(e.message))
@@ -246,11 +262,10 @@ export default function FinancePage() {
           actRevenue={calc.actRevenue}
           orders={calc.orders}
           cash={calc.cash}
-          onOpenLevel={() => choose('level')}
         />
       )}
       {calc && tab === 'need' && <NeedView refs={base.refs} txs={base.txs} actorId={profile?.id ?? null} />}
-      {calc && tab === 'level' && <SheetEtalonView et={calc.et} updatedAt={sheet?.updated_at} />}
+      {calc && tab === 'level' && <EtalonView et={calc.et} row={sheet} ownerOk={ownerOk} onChange={onEtalon} onSource={onSource} busy={busy} />}
       {calc && tab === 'level' && (
         <LevelView
           versions={sortedLevels}

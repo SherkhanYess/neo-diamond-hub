@@ -3,6 +3,8 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import FpView from './FpView'
 import LevelView from './LevelView'
+import EtalonView from './EtalonView'
+import { inputsFromSheet, computeEtalon } from '../../lib/finance/etalon'
 import { prepareRules } from '../../lib/finance/classify'
 import { buildEntries } from '../../lib/finance/layer'
 import { levelAverages, computeLevel } from '../../lib/finance/level'
@@ -25,7 +27,7 @@ const sp = (s) => s.replace(/\s/g, ' ')
 const fp = (ownerOk) =>
   render(
     <MemoryRouter>
-      <FpView series={series} sheet={{ data: sheet, updated_at: '2026-11-20T00:00:00Z' }} ownerOk={ownerOk} owner={owner} hints={{ month: [{ key: 'growth', tone: 'good', state: 'Прибыль сильно растёт', todo: 'Экономить' }], week: [] }} refs={refs} actRevenue={() => 50000000} orders={{ pct: 0.45, total: 3000000, count: 5, list: [], top: [] }} cash={20000000} onOpenLevel={() => {}} />
+      <FpView series={series} sheet={{ inputs: {}, months: {}, updated_at: '2026-11-20T00:00:00Z' }} ownerOk={ownerOk} owner={owner} hints={{ month: [{ key: 'growth', tone: 'good', state: 'Прибыль сильно растёт', todo: 'Экономить' }], week: [] }} refs={refs} actRevenue={() => 50000000} orders={{ pct: 0.45, total: 3000000, count: 5, list: [], top: [] }} cash={20000000} />
     </MemoryRouter>
   )
 
@@ -42,7 +44,6 @@ describe('ФП план/факт', () => {
     expect(text).toContain('Где дыра')
     expect(text).toContain('Фонд сдельной ЗП')
     expect(text).toContain('Рекомендуемые дивиденды месяца')
-    expect(text).toContain('не обновлялся') // эталон таблицы старше 3 часов
     expect(text).toContain('% эталона × маржа факта')
     fireEvent.click(screen.getByText('25 474 922'))
     expect(screen.getByRole('dialog')).toBeTruthy()
@@ -53,6 +54,22 @@ describe('ФП план/факт', () => {
     expect(text).not.toContain('Фонд дивидендов')
     expect(text).not.toContain('Рекомендуемые дивиденды')
     expect(text).toContain('ЧИСТАЯ ПРИБЫЛЬ')
+  })
+  it('эталон: ввод владельца пересчитывает, без права — только просмотр', () => {
+    const I = inputsFromSheet(ET)
+    const onChange = vi.fn()
+    const { unmount } = render(<EtalonView et={computeEtalon(I)} row={{ inputs: I, months: {} }} ownerOk onChange={onChange} onSource={() => {}} />)
+    const t = sp(document.body.textContent)
+    expect(t).toContain('24 546 866') // маржа = как в листе
+    expect(t).toContain('всё распределено')
+    const tax = screen.getByLabelText('Фонд налогов, %')
+    fireEvent.focus(tax)
+    fireEvent.change(tax, { target: { value: '2' } })
+    fireEvent.blur(tax)
+    expect(onChange.mock.calls[0][0].pct.taxes).toBeCloseTo(0.02, 9)
+    unmount()
+    render(<EtalonView et={computeEtalon(I)} row={{ inputs: I, months: {} }} ownerOk={false} onChange={onChange} onSource={() => {}} />)
+    expect(screen.queryByLabelText('Фонд налогов, %')).toBeNull()
   })
   it('недели', () => {
     fp(true)

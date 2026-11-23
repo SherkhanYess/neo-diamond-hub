@@ -132,11 +132,18 @@ export async function deleteLevelDraft(id) {
   must(await supabase.from('fin_levels').delete().eq('id', id).eq('status', 'draft'))
 }
 
-/** Эталон ФП из Google-таблицы (лист «фп планфакт мес»; присылает скрипт таблицы раз в час). */
-export async function loadSheetEtalon() {
-  const { data, error } = await supabase.from('fin_sheet_etalon').select('data, updated_at').eq('id', 1).maybeSingle()
+/** Эталон ФП — ведётся в хабе (fin_etalon); в Google-таблицу уходит через dds-sheet. */
+export async function loadEtalon() {
+  const { data, error } = await supabase.from('fin_etalon').select('inputs, months, updated_at, updated_by').eq('id', 1).maybeSingle()
   if (error) throw new Error(error.message)
   return data ?? null
+}
+
+/** Сохранить ввод эталона (право finance_owner). */
+export async function saveEtalon(inputs, actorId) {
+  return must(
+    await supabase.from('fin_etalon').update({ inputs, updated_at: new Date().toISOString(), updated_by: actorId }).eq('id', 1).select('inputs, months, updated_at, updated_by').single()
+  )
 }
 
 const FP_DEFAULTS = {

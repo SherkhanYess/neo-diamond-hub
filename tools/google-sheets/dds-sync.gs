@@ -195,6 +195,8 @@ function syncFp() {
   lock.waitLock(30000)
   try {
     const last = lastRowOf(sh)
+    // Эталон ведётся в хабе (мастер): ввод (C/D без формул) и «откуда факт» (B) — из хаба.
+    if (body.etalon) fpEtalon(sh, last, body.etalon.cells)
     const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
     const src = sh.getRange(1, 2, last, 1).getValues().map((x) => norm(x[0]))
     const rowOf = (prefix) => labels.findIndex((l, i) => i >= 2 && l.indexOf(norm(prefix)) === 0) + 1
@@ -236,6 +238,13 @@ function syncFp() {
     const noDev = aggRows.filter(withOwner)
     for (const m of body.months) {
       fpBlock(sh, col, m, R, last)
+      // ЦЕЛЬ % месяца — снимок эталона хаба на начало месяца (только ячейки-числа, формулы не трогаем).
+      for (const g of (body.etalon && body.etalon.months[m.month]) || []) {
+        const r = rowOf(g.match)
+        if (!r) continue
+        const cell = sh.getRange(r, col + 2)
+        if (!cell.getFormula() && typeof g.value === 'number') cell.setValue(g.value)
+      }
       // Формулы листа по правилам (только наши ячейки: план выручки, факт владельца, % факта, итоги).
       const F = col + 1
       const H = col + 3
@@ -333,33 +342,47 @@ function syncFp() {
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.005).setBackground('#E06666').setRanges(red).build())
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.005).setBackground('#B6D7A8').setRanges(red).build())
     sh.setConditionalFormatRules(rules)
-    // Эталон листа (A–D) и ЦЕЛЬ % каждого месяца — в хаб: хаб считает ФП по таблице (источник правды).
-    SpreadsheetApp.flush()
-    const ad = sh.getRange(1, 1, last, 4).getValues()
-    const rows = []
-    for (let i = 2; i < last; i++) {
-      const [label, source, sum, pct] = ad[i]
-      if (!String(label).trim()) continue
-      rows.push({ row: i + 1, label: String(label).trim(), source: String(source).trim(), sum: typeof sum === 'number' ? sum : null, pct: typeof pct === 'number' ? pct : null })
-    }
-    const months = {}
-    body.months.forEach((m, k) => {
-      const g = sh.getRange(1, FP_FIRST_COL + k * FP_W + 2, last, 1).getValues()
-      const byRow = {}
-      for (let i = 2; i < last; i++) if (typeof g[i][0] === 'number') byRow[i + 1] = g[i][0]
-      months[m.month] = byRow
-    })
-    const push = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&kind=etalon`, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify({ sheet: sh.getName(), rows, months }),
-      muteHttpExceptions: true,
-    })
-    const pb = JSON.parse(push.getContentText())
-    if (!pb.ok) throw new Error(`Хаб не принял эталон: ${pb.error || push.getResponseCode()}`)
   } finally {
     lock.releaseLock()
   }
+}
+
+/**
+ * Эталон из хаба → ячейки ввода листа. Пишет только туда, где в листе число/текст, не формула;
+ * строки-расшифровки (люди, города, подписки) ищет под своим фондом. «Откуда факт» (B) меняет,
+ * только если смысл другой (ДДС ↔ по начислению). Чего нет в листе — в заметку к C2.
+ */
+function fpEtalon(sh, last, cells) {
+  const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
+  const isFund = (l) => /^фонд |^резервный фонд|^остаток|^прибыль/.test(l)
+  const find = (prefix, from) => {
+    for (let i = from; i < last; i++) {
+      if (from > 2 && i > from && isFund(labels[i])) return 0
+      if (labels[i].indexOf(norm(prefix)) === 0) return i + 1
+    }
+    return 0
+  }
+  const COL = { B: 2, C: 3, D: 4 }
+  const missing = []
+  for (const c of cells) {
+    let r = 0
+    if (c.under) {
+      const fr = find(c.under, 2)
+      r = fr ? find(c.match, fr) : 0
+    } else r = find(c.match, 2)
+    if (!r) {
+      missing.push(`${c.label || c.match}${c.under ? ` (${c.under})` : ''}`)
+      continue
+    }
+    const cell = sh.getRange(r, COL[c.col])
+    if (cell.getFormula()) continue
+    if (c.col === 'B') {
+      const was = /начисл/i.test(String(cell.getValue())) ? 'accrual' : 'date'
+      const now = /начисл/i.test(c.value) ? 'accrual' : 'date'
+      if (was !== now) cell.setValue(c.value)
+    } else if (cell.getValue() !== c.value) cell.setValue(c.value)
+  }
+  sh.getRange(2, 3).setNote(missing.length ? `Эталон хаба: нет строки в листе — ${missing.join(', ')}` : '')
 }
 
 /** Блок месяца есть? Нет — копия блока октября, проценты ЦЕЛИ — из столбца D сейчас. */

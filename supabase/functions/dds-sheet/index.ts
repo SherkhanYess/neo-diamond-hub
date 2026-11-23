@@ -9,7 +9,8 @@ import { buildDds } from '../_shared/finance/dds.js'
 import { versionFor, okladOf } from '../_shared/finance/level.js'
 import { sheetMonth, fpMonth } from '../_shared/finance/sheet.js'
 import { buildEntries } from '../_shared/finance/layer.js'
-import { parseSheetEtalon, okladsFromEtalon } from '../_shared/finance/sheetEtalon.js'
+import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
+import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
@@ -64,28 +65,11 @@ Deno.serve(async (req) => {
   if (!safeEqual(url.searchParams.get('key') ?? '', Deno.env.get('DDS_SHEET_KEY') ?? '')) return json({ ok: false, error: 'unauthorized' }, 401)
   const from = /^\d{4}-\d{2}$/.test(url.searchParams.get('from') ?? '') ? url.searchParams.get('from')! : '2026-09'
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
-  // POST ?kind=etalon — таблица присылает эталон ФП (лист «фп планфакт мес»): источник правды для хаба.
-  // Заодно «откуда факт» (столбец B) переносится в fin_funds.fact_source — правила из таблицы.
-  if (req.method === 'POST' && url.searchParams.get('kind') === 'etalon') {
-    try {
-      const data = await req.json()
-      const et = parseSheetEtalon(data)
-      if (!et) return json({ ok: false, error: 'пустой эталон' }, 400)
-      const { error } = await db.from('fin_sheet_etalon').upsert({ id: 1, data, updated_at: new Date().toISOString() })
-      if (error) throw new Error(error.message)
-      let synced = 0
-      for (const [key, f] of Object.entries(et.funds) as [string, any][]) {
-        if (f.owner) continue
-        const { data: upd } = await db.from('fin_funds').update({ fact_source: f.source }).eq('key', key).neq('fact_source', f.source).select('key')
-        synced += upd?.length ?? 0
-      }
-      return json({ ok: true, funds: Object.keys(et.funds).length, sources_changed: synced })
-    } catch (e) {
-      return json({ ok: false, error: (e as Error).message.slice(0, 300) }, 500)
-    }
-  }
+  // Эталон теперь ведётся в хабе (0038, владелец 23.11.2026) — старый скрипт таблицы ещё может прислать
+  // свой эталон: принимаем и игнорируем, чтобы лист не перезаписал хаб.
+  if (req.method === 'POST') return json({ ok: true, ignored: 'эталон ведётся в хабе' })
   try {
-    const [funds, items, rules, people, accounts, categories, levels, integ, sheetEt] = await Promise.all([
+    const [funds, items, rules, people, accounts, categories, levels, integ, etRow] = await Promise.all([
       all(db, 'fin_funds', '*'),
       all(db, 'fin_items', '*'),
       all(db, 'fin_rules', '*'),
@@ -94,10 +78,11 @@ Deno.serve(async (req) => {
       all(db, 'adesk_categories', 'id, name'),
       all(db, 'fin_levels', 'id, status, valid_from, created_at, inputs'),
       db.from('integrations').select('config, last_ok_at').eq('key', 'adesk').single(),
-      db.from('fin_sheet_etalon').select('data').eq('id', 1).maybeSingle(),
+      db.from('fin_etalon').select('inputs, months').eq('id', 1).maybeSingle(),
     ])
-    // Оклады — из эталона таблицы (источник правды); нет его — из расчёта хаба (подсказка).
-    const sheetOkl = okladsFromEtalon(parseSheetEtalon(sheetEt.data?.data))
+    // Эталон хаба (мастер): оклады по людям — из него; нет его — из расчёта по средним (подсказка).
+    const et = etRow.data ? computeEtalon(etRow.data.inputs, etRow.data.months) : null
+    const sheetOkl = okladsFromEtalon(et)
     const okladFor = (m: string) => (sheetOkl.size ? sheetOkl : okladOf(versionFor(levels, m)))
     const special = integ.data?.config?.special
     const R = prepareRules({ funds, items, rules, people, accounts, categories, ...(special ? { special } : {}) })
@@ -126,7 +111,26 @@ Deno.serve(async (req) => {
       const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
       const entries = buildEntries(txs, R, { okladFor: (p: any, m: string) => okladFor(m)?.get(R.itemById.get(p.item_id)?.key) })
       const out = list.map((month) => fpMonth(entries, month, { today: now.toISOString().slice(0, 10), revenueCats }))
-      return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out })
+      if (!et) return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out })
+      // ЦЕЛЬ % месяца фиксируется, когда месяц впервые попадает в выгрузку.
+      const missing = list.filter((m) => !et.months[m])
+      if (missing.length) {
+        const snap = monthSnapshot(et)
+        for (const m of missing) et.months[m] = snap
+        await db.from('fin_etalon').update({ months: et.months }).eq('id', 1)
+      }
+      const LBL: Record<string, string> = Object.fromEntries(Object.entries(et.funds).map(([k, f]: [string, any]) => [k, f.label]))
+      const goal = (m: string) => {
+        const e = etalonFor(et, m)
+        const variable = ['taxes', 'pct_sales', 'piece', 'purchases', 'transport'].reduce((a, k) => a + (e.funds[k]?.pct ?? 0), 0)
+        return [
+          { match: 'Прямые переменные', value: variable },
+          { match: 'МАРЖА', value: 1 - variable },
+          ...Object.entries(e.funds).filter(([, f]: [string, any]) => f.pct != null).map(([k, f]: [string, any]) => ({ match: LBL[k], value: f.pct })),
+        ]
+      }
+      const etalon = { cells: sheetCells(etRow.data.inputs, et), months: Object.fromEntries(list.map((m) => [m, goal(m)])) }
+      return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out, etalon })
     }
     const live = txs.filter((t) => !t.is_planned)
     const out = list.map((month) =>
