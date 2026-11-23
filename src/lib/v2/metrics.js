@@ -45,9 +45,15 @@ export function planSums({ revenue = 0, orders = 0, ad_budget = 0 } = {}) {
   return { ...emptySums(), revenue, sales: orders, budget: ad_budget, budgetKnown: true }
 }
 
+// Продажа периода — по дате продажи (владелец 23.11.2026). Флаг sold_in_period ставит загрузчик
+// (loadCohort); без него (тесты, старые вызовы) — просто «продана».
 export function isWon(deal) {
-  return !!deal.sale_at
+  return deal.sold_in_period ?? !!deal.sale_at
 }
+
+// Заявка периода (воронка): сделка, созданная в периоде. Проданные в периоде сделки с заявкой
+// раньше попадают в выборку только ради продажи — в заявки, квалы и встречи не входят.
+export const inCohort = (deal) => deal.in_cohort !== false
 
 // Which stages each deal reached (from stage events).
 export function reachedStages(events) {
@@ -68,13 +74,14 @@ export const isUnique = (deal) => deal.is_unique !== false
 export function dealSums(deal, reached, stages) {
   const r = reached.get(deal.id) || new Set()
   const won = isWon(deal)
-  const uniq = isUnique(deal)
+  const cohort = inCohort(deal)
+  const uniq = cohort && isUnique(deal)
   return {
     ...emptySums(),
     leads: uniq ? 1 : 0,
     quals: uniq && r.has(stages.qual) ? 1 : 0,
     meetings: uniq && r.has(stages.held) ? 1 : 0,
-    repeats: uniq ? 0 : 1,
+    repeats: cohort && !uniq ? 1 : 0,
     sales: won ? 1 : 0,
     revenue: won ? Number(deal.revenue) || 0 : 0,
   }

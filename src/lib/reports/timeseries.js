@@ -60,7 +60,12 @@ export function funnelSeries(deals, events, { saleStageId = null, basis = 'stage
   const dealById = new Map(deals.map((d) => [d.id, d]))
   const byStageDay = new Map() // stage_id -> (dayKey -> count)
   const repeatsByDay = new Map() // dayKey -> repeat inquiries created that day
+  // Флаги загрузчика (loadCohort): in_cohort — заявка в периоде, sold_in_period — продажа в периоде,
+  // e.in_period — этап пройден в периоде. По дате этапа — только то, что сделано в периоде; по дате
+  // заявки — только заявки периода (их этапы и продажи — когда бы ни случились). Без флагов — как было.
+  const lead = basis === 'lead'
   for (const d of deals) {
+    if (d.in_cohort === false) continue
     if (d.is_unique !== false || !d.created_at) continue
     const day = dayKey(d.created_at)
     repeatsByDay.set(day, (repeatsByDay.get(day) || 0) + 1)
@@ -68,6 +73,7 @@ export function funnelSeries(deals, events, { saleStageId = null, basis = 'stage
   for (const e of events) {
     const deal = dealById.get(e.deal_id)
     if (!deal) continue
+    if (lead ? deal.in_cohort === false : e.in_period === false) continue
     if (deal.is_unique === false && e.stage_id !== saleStageId) continue
     if (!byStageDay.has(e.stage_id)) byStageDay.set(e.stage_id, new Map())
     const day = dayKey(basis === 'lead' && deal.created_at ? deal.created_at : e.entered_at)
@@ -77,6 +83,7 @@ export function funnelSeries(deals, events, { saleStageId = null, basis = 'stage
   const salesByDay = new Map() // dayKey -> {orders, revenue}
   for (const d of deals) {
     if (!d.sale_at) continue
+    if (lead ? d.in_cohort === false : d.sold_in_period === false) continue
     const day = dayKey(basis === 'lead' && d.created_at ? d.created_at : d.sale_at)
     const cur = salesByDay.get(day) || { orders: 0, revenue: 0 }
     cur.orders += 1

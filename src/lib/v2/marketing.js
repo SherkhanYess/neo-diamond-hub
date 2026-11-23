@@ -1,6 +1,6 @@
 // Маркетинг: demand sources → converters → ad campaigns. Pure functions over
 // the same cohort/spend/plans as Коммерция.
-import { UNKNOWN, emptySums, addSums, derive, planSums, dealSums, reachedStages, isWon, isUnique } from './metrics'
+import { UNKNOWN, emptySums, addSums, derive, planSums, dealSums, reachedStages, isWon, isUnique, inCohort } from './metrics'
 
 // Level 1 — one card per demand source of the brand.
 export function sourceCards({ deals, events, plans, spendBySource, spendBrands, stages, sources }) {
@@ -40,6 +40,7 @@ export function funnelOf(deals, reached, stages) {
       sales++
       revenue += Number(d.revenue) || 0
     }
+    if (!inCohort(d)) continue // продана в периоде, заявка раньше — только продажа
     if (!isUnique(d)) {
       repeats++
       continue

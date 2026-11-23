@@ -2,7 +2,7 @@
 // owned that stage — lead manager (up to the meeting), consultant (the sale),
 // account manager (a repeat sale). Units sum their members; the department
 // sums its units. Pure functions.
-import { reachedStages, isWon } from './metrics'
+import { reachedStages, isWon, inCohort } from './metrics'
 
 export const SALES_METRICS = {
   leads: { label: 'Заявки', fmt: 'int', additive: true },
@@ -60,7 +60,9 @@ export function counts(deals, reached, stages) {
     seen.add(d.id)
     const r = reached.get(d.id) || new Set()
     // Повторное обращение клиента — не лид: в воронку не входит, продажа считается.
-    if (d.is_unique === false) {
+    if (!inCohort(d)) {
+      // продана в периоде, заявка раньше — только продажа
+    } else if (d.is_unique === false) {
       c.repeats++
     } else {
       c.leads++
@@ -153,7 +155,7 @@ export function departmentReport({ units, members, deals, events, stages, target
   const cons = memberOf('consultations')
   const acc = memberOf('account')
   const gaps = {
-    held_without_lead: deals.filter((d) => reached.get(d.id)?.has(stages.held) && !d.is_repeat && !lead.has(d.lead_manager_id)).length,
+    held_without_lead: deals.filter((d) => inCohort(d) && reached.get(d.id)?.has(stages.held) && !d.is_repeat && !lead.has(d.lead_manager_id)).length,
     sales_without_consultant: deals.filter((d) => isWon(d) && !d.is_repeat && !cons.has(d.consultant_id)).length,
     repeat_without_account: deals.filter((d) => isWon(d) && d.is_repeat && !acc.has(d.account_manager_id)).length,
   }

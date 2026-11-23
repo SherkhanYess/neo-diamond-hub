@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useSession } from '../../context/SessionContext'
 import { useV2Data } from '../../lib/v2/useV2Data'
 import { commerceLeaves, buildTree, totals, UNALLOCATED } from '../../lib/v2/commerce'
-import { UNKNOWN, reachedStages } from '../../lib/v2/metrics'
+import { UNKNOWN, reachedStages, isWon, inCohort } from '../../lib/v2/metrics'
 import { periodPace } from '../../lib/v2/period'
 import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
@@ -97,7 +97,8 @@ export default function DashboardPage() {
     return core.map((s) => ({
       stage_id: s.id,
       name: s.name,
-      fact: d.deals.filter((x) => reached.get(x.id)?.has(s.id)).length,
+      // продажа — по дате продажи; этапы до неё — по заявкам периода
+      fact: d.deals.filter((x) => (s.is_sale ? isWon(x) : inCohort(x) && reached.get(x.id)?.has(s.id))).length,
       plan: null,
     }))
   }, [d.deals, d.events, d.dict.stages])
