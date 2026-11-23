@@ -24,13 +24,21 @@ describe('Уровень необходимости: эталон август�
     near(avg.revenueByMonth['2026-10'], 57775617)
     near(L.revenue, 54414290)
   })
-  it('прямые переменные — % от выручки за 3 месяца по источнику строки', () => {
-    near(row(L, 'taxes').sum, 801126) // по начислению
-    near(row(L, 'purchases').sum, 24897692) // фонд производства — по оплатам, без статуэтки
-    expect(row(L, 'purchases').pctRevenue).toBeCloseTo(0.4576, 4)
-    expect(row(L, 'kaspi')).toBeUndefined() // эквайринг — не фонд, вычтен из выручки
+  it('прямые переменные — % от выручки за 3 месяца по источнику строки; сумма = выручка × % (до сотых)', () => {
+    // факт в месяц (подсказка) — как в эталоне ТЗ
+    near(row(L, 'taxes').hint, 801126) // по начислению
+    near(row(L, 'purchases').hint, 24897692) // фонд производства — по оплатам, без статуэтки
     // ЗП % и сдельная в сумме = эталону (доли — в сдельной; 408 100 разложены по частям)
-    near(row(L, 'pct_sales').sum + row(L, 'piece').sum, 2385267 + 1162360)
+    near(row(L, 'pct_sales').hint + row(L, 'piece').hint, 2385267 + 1162360)
+    expect(row(L, 'kaspi')).toBeUndefined() // эквайринг — не фонд, вычтен из выручки
+    // % до сотых, и «выручка × %» бьётся с суммой
+    expect(row(L, 'taxes').pctRevenue * 100).toBeCloseTo(1.47, 9)
+    expect(row(L, 'purchases').pctRevenue * 100).toBeCloseTo(45.76, 9)
+    for (const k of ['taxes', 'pct_sales', 'piece', 'purchases', 'transport']) {
+      const x = row(L, k)
+      expect(Math.round(x.pctRevenue * 10000)).toBeCloseTo(x.pctRevenue * 10000, 6)
+      near(x.sum, (L.revenue * Math.round(x.pctRevenue * 10000)) / 10000, 0.01)
+    }
   })
   it('обязательства — вводом; дивиденды — остаток; остаток 0 и 100% маржи', () => {
     near(row(L, 'rent').sum, 1900000, 0)
@@ -57,8 +65,8 @@ describe('ФП план/факт: эталон октябрь 2026', () => {
   it('план = выручка октября (за вычетом эквайринга) × доли уровня', () => {
     near(fp.revenue.fact, 57775617)
     near(fp.revenue.acquiring, 136268)
-    near(r('taxes').plan, 850614)
-    near(r('purchases').plan, 26435694)
+    near(r('taxes').plan, 57775617 * 0.0147) // выручка октября × % эталона
+    near(r('purchases').plan, 57775617 * 0.4576)
     near(r('ads').plan, 5287423)
     near(r('rent').plan, 2017368)
     near(r('salaries').plan, 3238407)
@@ -72,7 +80,7 @@ describe('ФП план/факт: эталон октябрь 2026', () => {
     near(r('rent').fact, 1900000)
     near(r('utilities').fact, 72777)
     near(r('salaries').fact, 2830000) // оклады по ведомости, начислено за октябрь
-    near(r('purchases').dev, 960772)
+    near(r('purchases').dev, 57775617 * 0.4576 - 25474922)
   })
   it('чистая прибыль = выручка − расходы без фондов владельца; дыры — только расходы', () => {
     const costs = fp.rows.filter((x) => !x.owner).reduce((a, x) => a + x.fact, 0)

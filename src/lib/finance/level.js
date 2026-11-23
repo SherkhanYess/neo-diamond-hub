@@ -15,6 +15,8 @@ import { revenueOf, factsOf, monthsBetween, monthEnd } from './layer.js'
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
 const div = (a, b) => (b ? a / b : 0)
+/** Доля в процентах, округлённая до сотых: 1,67. */
+export const pctOf = (part, whole) => (whole ? Math.round((part / whole) * 10000) / 100 : 0)
 
 const BLOCKS = [
   { key: 'variable', label: 'Прямые переменные затраты' },
@@ -64,7 +66,11 @@ export function computeLevel(version, avg, R) {
     if (input) {
       kind = 'input'
       sum = input.mode === 'pct' ? (revenue * n(input.value)) / 100 : n(input.value)
-    } else sum = hintOf(f.key)
+    } else {
+      // Методика: % = расход за период ÷ выручка за период (до сотых процента), сумма = % × средняя
+      // выручка — тогда «выручка × %» на экране бьётся с суммой, и план ФП считается по тому же %.
+      sum = revenue ? (revenue * pctOf(hintOf(f.key), revenue)) / 100 : 0
+    }
     return { key: f.key, name: f.name, block: 'variable', fund: f, owner: !!f.owner_fund, input, kind, sum, hint: hintOf(f.key), items: [] }
   })
   const variableTotal = variable.reduce((a, r) => a + r.sum, 0)

@@ -32,9 +32,9 @@ describe('ФП план/факт', () => {
     fireEvent.change(screen.getByLabelText('Период'), { target: { value: '2026-10' } })
     const text = sp(document.body.textContent)
     expect(text).toContain('Прибыль сильно растёт')
-    expect(text).toContain('26 435 694') // план фонда производства
+    expect(text).toContain('26 438 122') // план фонда производства = 57 775 617 × 45,76%
     expect(text).toContain('25 474 922') // факт закупок
-    expect(text).toContain('+960 772')
+    expect(text).toContain('+963 200')
     expect(text).toContain('Обязательства по открытым заказам')
     expect(text).toContain('Где дыра')
     expect(text).toContain('Фонд сдельной ЗП')
