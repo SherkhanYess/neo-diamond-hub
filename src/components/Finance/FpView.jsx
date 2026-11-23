@@ -10,8 +10,11 @@ const MON_S = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'ию
 const BLOCK = { variable: 'Прямые переменные затраты', management: 'Расходы управления', fixed: 'Условно-постоянные расходы' }
 const n0 = (v) => (Math.round(v || 0) || 0).toLocaleString('ru-RU').replace(/,/g, ' ')
 const sgn = (v) => (Math.round(v) > 0 ? `+${n0(v)}` : Math.round(v) < 0 ? `−${n0(-v)}` : '0')
-const pc = (v) => (Number.isFinite(v) && v ? `${(v * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%` : '')
+const pc = (v) => (Number.isFinite(v) && Math.abs(v) >= 0.00005 ? `${(v * 100).toLocaleString('ru-RU', { maximumFractionDigits: Math.abs(v) < 0.001 ? 2 : 1 })}%` : '')
 const dm = (d) => `${Number(d.slice(8, 10))} ${MON_S[Number(d.slice(5, 7)) - 1]}`
+
+// Отклонение уже со знаком «по смыслу»: плюс — лучше плана (зелёный), минус — хуже (красный), как в листе.
+const devTone = (dev) => (dev > 0.5 ? 'fp__dev--good' : dev < -0.5 ? 'fp__dev--bad' : '')
 
 function sourceLabel(r, partial) {
   if (r.owner) return r.key === 'charity' && r.pct == null ? 'доля от фонда дивидендов (эталон)' : '% эталона × маржа факта'
@@ -54,8 +57,8 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
         <td className="dds__name">{r.name}</td>
         <td>{n0(r.plan)}</td>
         <td className={r.ops.length ? 'is-click' : ''} onClick={() => r.ops.length && open(r.name, r.ops)}>{n0(r.fact)}</td>
-        <td className={bad ? 'fm__neg' : ''}>{sgn(r.dev)}</td>
-        <td className={bad ? 'fm__neg' : ''}>{pc(r.devPct)}</td>
+        <td className={devTone(r.dev)}>{sgn(r.dev)}</td>
+        <td className={devTone(r.dev)}>{pc(r.devPct)}</td>
         <td className="fp__src">{sourceLabel(r, sel.partial)}</td>
       </tr>
     )
@@ -65,8 +68,8 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
       <td className="dds__name">{label}</td>
       <td>{n0(line.plan)}</td>
       <td className={ops?.length ? 'is-click' : ''} onClick={() => ops?.length && open(label, ops)}>{n0(line.fact)}</td>
-      <td className={line.dev < -0.5 ? 'fm__neg' : ''}>{sgn(line.dev)}</td>
-      <td className={line.dev < -0.5 ? 'fm__neg' : ''}>{pc(line.devPct)}</td>
+      <td className={devTone(line.dev)}>{sgn(line.dev)}</td>
+      <td className={devTone(line.dev)}>{pc(line.devPct)}</td>
       <td className="fp__src">{extra}</td>
     </tr>
   )

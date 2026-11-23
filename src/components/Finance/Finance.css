@@ -103,6 +103,8 @@
 .fp .fp__src { text-align: left; color: var(--ink-400); font-size: 0.72rem; white-space: normal; min-width: 180px; }
 .fp__bad td { background: #FBEDE8; }
 .fp__bad .dds__name { background: #FBEDE8; }
+.dds td.fp__dev--good { background: #E3F0E8; color: #2F7A55; }
+.dds td.fp__dev--bad { background: #F6D9D0; color: #B4462F; }
 .fp__owner { display: flex; flex-direction: column; gap: var(--space-2); }
 
 .pc { display: flex; flex-direction: column; gap: 6px; }
