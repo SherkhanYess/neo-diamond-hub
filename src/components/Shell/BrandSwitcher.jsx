@@ -16,7 +16,8 @@ export default function BrandSwitcher() {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [])
 
-  if (!brands.length) return null
+  // Бренды объединены (0039): один бренд — переключать нечего.
+  if (brands.length <= 1) return null
 
   const label = isAll ? 'Все бренды' : currentBrand?.name ?? '—'
   const pick = (id) => {

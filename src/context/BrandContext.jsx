@@ -48,7 +48,8 @@ export function BrandProvider({ children }) {
   // Keep the selection valid: unknown id, or «all» without the right → first brand.
   useEffect(() => {
     if (!active.length) return
-    const valid = brandId === ALL_BRANDS ? canAll : active.some((b) => b.id === brandId)
+    // Один бренд (после слияния 0039) — всегда он, без «Все бренды».
+    const valid = active.length === 1 ? brandId === active[0].id : brandId === ALL_BRANDS ? canAll : active.some((b) => b.id === brandId)
     if (!valid) setBrandIdState(active[0].id)
   }, [active, brandId, canAll])
 

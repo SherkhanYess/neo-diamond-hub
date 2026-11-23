@@ -11,6 +11,7 @@ export default function SalesFilters({ value, onChange, brands, branches }) {
         <span>Период</span>
         <PeriodPicker />
       </div>
+      {brands.length > 1 && (
       <label className="v2__ctrl">
         <span>Бренд</span>
         <select className="select" value={value.brandId} onChange={(e) => set('brandId', e.target.value)}>
@@ -22,6 +23,7 @@ export default function SalesFilters({ value, onChange, brands, branches }) {
           ))}
         </select>
       </label>
+      )}
       <label className="v2__ctrl">
         <span>Филиал</span>
         <select className="select" value={value.branchId} onChange={(e) => set('branchId', e.target.value)}>

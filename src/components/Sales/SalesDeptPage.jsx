@@ -140,6 +140,8 @@ export default function SalesDeptPage() {
           )}
 
           <div className="salesplit">
+            {/* Бренды объединены (0039): разрез по бренду — только если их снова станет больше одного. */}
+            {brandRows.length > 1 && (
             <div className="rep__table-wrap">
               <table className="rep__table">
                 <thead>
@@ -160,6 +162,7 @@ export default function SalesDeptPage() {
                 </tbody>
               </table>
             </div>
+            )}
             <div className="rep__table-wrap">
               <table className="rep__table">
                 <thead>
@@ -204,7 +207,7 @@ export default function SalesDeptPage() {
           )}
           <p className="v2__note">
             Сделка засчитывается по этапам: лид-менеджеру — до «Встреча состоялась», консультанту — продажа, аккаунт-менеджеру —
-            повторная продажа. Подотдел = сумма сотрудников, отдел = сумма подотделов. Бренд здесь — фильтр: команда общая.
+            повторная продажа. Подотдел = сумма сотрудников, отдел = сумма подотделов.
           </p>
           <CycleBlock
             deals={closed.deals}
