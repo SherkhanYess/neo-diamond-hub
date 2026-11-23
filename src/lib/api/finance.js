@@ -132,6 +132,13 @@ export async function deleteLevelDraft(id) {
   must(await supabase.from('fin_levels').delete().eq('id', id).eq('status', 'draft'))
 }
 
+/** Эталон ФП из Google-таблицы (лист «фп планфакт мес»; присылает скрипт таблицы раз в час). */
+export async function loadSheetEtalon() {
+  const { data, error } = await supabase.from('fin_sheet_etalon').select('data, updated_at').eq('id', 1).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data ?? null
+}
+
 const FP_DEFAULTS = {
   revenue_categories: [1469454, 1469455],
   strong_growth_pct: 20,

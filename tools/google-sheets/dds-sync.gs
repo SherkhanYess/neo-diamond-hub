@@ -333,6 +333,30 @@ function syncFp() {
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.005).setBackground('#E06666').setRanges(red).build())
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.005).setBackground('#B6D7A8').setRanges(red).build())
     sh.setConditionalFormatRules(rules)
+    // Эталон листа (A–D) и ЦЕЛЬ % каждого месяца — в хаб: хаб считает ФП по таблице (источник правды).
+    SpreadsheetApp.flush()
+    const ad = sh.getRange(1, 1, last, 4).getValues()
+    const rows = []
+    for (let i = 2; i < last; i++) {
+      const [label, source, sum, pct] = ad[i]
+      if (!String(label).trim()) continue
+      rows.push({ row: i + 1, label: String(label).trim(), source: String(source).trim(), sum: typeof sum === 'number' ? sum : null, pct: typeof pct === 'number' ? pct : null })
+    }
+    const months = {}
+    body.months.forEach((m, k) => {
+      const g = sh.getRange(1, FP_FIRST_COL + k * FP_W + 2, last, 1).getValues()
+      const byRow = {}
+      for (let i = 2; i < last; i++) if (typeof g[i][0] === 'number') byRow[i + 1] = g[i][0]
+      months[m.month] = byRow
+    })
+    const push = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&kind=etalon`, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({ sheet: sh.getName(), rows, months }),
+      muteHttpExceptions: true,
+    })
+    const pb = JSON.parse(push.getContentText())
+    if (!pb.ok) throw new Error(`Хаб не принял эталон: ${pb.error || push.getResponseCode()}`)
   } finally {
     lock.releaseLock()
   }

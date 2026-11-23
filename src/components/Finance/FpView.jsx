@@ -14,13 +14,14 @@ const pc = (v) => (Number.isFinite(v) && v ? `${(v * 100).toLocaleString('ru-RU'
 const dm = (d) => `${Number(d.slice(8, 10))} ${MON_S[Number(d.slice(5, 7)) - 1]}`
 
 function sourceLabel(r, partial) {
+  if (r.owner) return r.key === 'charity' && r.pct == null ? 'доля от фонда дивидендов (эталон)' : '% эталона × маржа факта'
   if (r.key === 'purchases') return 'оплаты поставщикам (ДДС)'
   const base = r.source === 'accrual' ? 'начислено за период' : r.source === 'mixed' ? 'подписки — начислено, остальное — оплачено' : 'оплачено (ДДС)'
   if (partial && r.source === 'accrual' && !r.fact) return `${base} — за идущий месяц ещё не начислено`
   return r.prorated ? `${base}; в неделе — доля дней` : base
 }
 
-export default function FpView({ series, level, levelDraft, ownerOk, owner, hints, refs, actRevenue, orders, cash, onOpenLevel }) {
+export default function FpView({ series, sheet, ownerOk, owner, hints, refs, actRevenue, orders, cash, onOpenLevel }) {
   const navigate = useNavigate()
   const [mode, setMode] = useState('month')
   const points = mode === 'month' ? series.months : mode === 'mtd' ? series.mtd : series.weeks
@@ -29,6 +30,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
   const [drill, setDrill] = useState(null)
   const accounts = useMemo(() => new Map(refs.raw.accounts.map((a) => [Number(a.id), a.name])), [refs])
   const categories = useMemo(() => new Map(refs.raw.categories.map((c) => [Number(c.id), c.name])), [refs])
+  if (!sheet) return <div className="v2__banner">Эталон из Google-таблицы ещё не пришёл — план ФП считать не по чему. Скрипт таблицы («ДДС из хаба») присылает его раз в час.</div>
   if (!sel) return <div className="v2__banner">Нет данных Adesk для ФП.</div>
   const fp = sel.fp
   const labelOf = (p, long) => {
@@ -71,9 +73,9 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
 
   return (
     <>
-      {levelDraft && (
+      {Date.now() - new Date(sheet.updated_at).getTime() > 3 * 3600000 && (
         <div className="fin__warn">
-          План считается по черновику эталона — он ещё не утверждён.
+          Эталон из таблицы не обновлялся с {new Date(sheet.updated_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} — проверьте скрипт таблицы.
           <button onClick={onOpenLevel}>Открыть эталон</button>
         </div>
       )}
@@ -118,7 +120,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         </p>
       )}
       <div className="fin__cards">
-        <Card label="Выручка (живые деньги − эквайринг)" value={fp.revenue.fact} hint={`эталон ${money(fp.revenue.plan)} · эквайринг ${money(fp.revenue.acquiring)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
+        <Card label="Выручка (живые деньги − эквайринг)" value={fp.revenue.fact} hint={`план = факт · эквайринг ${money(fp.revenue.acquiring)}${act != null ? ` · по актам ${money(act)}` : ''}`} tone={fp.revenue.dev < 0 ? 'bad' : 'good'} />
         <Card label="Маржа" value={fp.margin.fact} hint={`план ${money(fp.margin.plan)}`} tone={fp.margin.dev < 0 ? 'bad' : 'good'} />
         <Card label="Чистая прибыль" value={fp.netProfit.fact} hint={`план ${money(fp.netProfit.plan)} · ${pc(fp.profitability.fact)} (план ${pc(fp.profitability.plan)})`} tone={fp.netProfit.dev < 0 ? 'bad' : 'good'} />
         {ownerOk && <Card label="Остаток" value={fp.remainder.fact} hint="прибыль − фонды владельца" />}
@@ -162,7 +164,7 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
             </tr>
           </thead>
           <tbody>
-            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов за вычетом эквайринга (ДДС); план — средняя выручка эталона" />
+            <Total label="ВЫРУЧКА" line={fp.revenue} ops={fp.revenue.ops} extra="поступления от клиентов за вычетом эквайринга (ДДС); план = факт — ФП контролирует расходы" />
             {['variable', 'management', 'fixed'].map((b) => {
               const rows = costs.filter((r) => r.block === b)
               if (!rows.length) return null
@@ -192,8 +194,9 @@ export default function FpView({ series, level, levelDraft, ownerOk, owner, hint
         </table>
       </div>
       <p className="fin__legend">
-        План = выручка периода × доли эталона{level?.version ? `, версия от ${new Date(level.version.created_at).toLocaleDateString('ru-RU')}` : ''}. Отклонение: у расходов план − факт (минус — перерасход),
-        у выручки, маржи и прибыли — факт − план. Клик по факту — операции Adesk.
+        План = проценты эталона из Google-таблицы: прямые — × выручка, остальное — × маржа плана; план выручки = факт.
+        Фонды владельца — % × маржа и в плане, и в факте. Отклонение по смыслу: у расходов план − факт (минус — перерасход),
+        у маржи, прибыли и фондов владельца — факт − план; % — от плановой базы. Клик по факту — операции Adesk.
       </p>
 
       {orders && <OrdersPanel orders={orders} cash={cash} />}

@@ -1,57 +1,77 @@
-// ФП план/факт (ТЗ 20.11.2026, методика «ФП план/факт»).
-//
-// План = фактическая выручка периода × доли эталона, действовавшего в этом периоде
-//        («пришло 58 млн — вот так они должны были разойтись»); все строки, включая постоянные, — долей.
-// Факт = у каждой строки свой источник (дата оплаты / начисления; см. layer.js).
-// Отклонение: у расходов план − факт (минус — перерасход), у выручки, маржи и прибыли факт − план
-// (минус — меньше плана). Плюс везде — хорошо.
-// Чистая прибыль = выручка − все расходы, кроме фондов владельца (дивиденды, благотворительность,
-// развитие, резерв). Фонды владельца в поиск дыр не входят.
-import { revenueOf, factsOf, monthsBetween, monthEnd, weeksOf, monthOf, daysIn } from './layer.js'
-import { ratioOf } from './level.js'
+// ФП план/факт — по правилам Google-таблицы (лист «фп планфакт мес», владелец 23.11.2026):
+//   • план выручки = факт выручки (ФП контролирует расходы, пока растёт доход);
+//   • план расходов = процент эталона из таблицы × выручка (прямые) или × маржа плана (остальное);
+//   • факт расходов — абсолютные суммы, у каждой строки свой источник (дата оплаты / начисления —
+//     столбец B таблицы, переносится в fin_funds.fact_source); процент факта — следствие;
+//   • фонды владельца (дивиденды, благотворительность, развитие, резерв) — процент × маржа и в плане,
+//     и в факте (реальные выводы — отдельно, `actual`); благотворительность — доля от дивидендов.
+// Отклонение по смыслу: у расходов план − факт, у выручки, маржи, прибыли и фондов владельца —
+// факт − план; процент отклонения = отклонение ÷ плановая база. Плюс — лучше плана.
+// Чистая прибыль = выручка − все расходы, кроме фондов владельца.
+import { revenueOf, factsOf, monthsBetween, monthEnd, weeksOf, monthOf } from './layer.js'
 
 const div = (a, b) => (b ? a / b : 0)
-const spanShare = (from, to) => (Math.round((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000) + 1) / daysIn(monthOf(from))
 
 /**
  * @param entries buildEntries(...)
- * @param level   computeLevel(...) версии этого периода
+ * @param et      эталон месяца из таблицы (etalonFor(parseSheetEtalon(...), month))
+ * @param R       prepareRules(...) — фонды хаба (порядок, названия, блоки)
  * @param period  { from, to, prorate } — месяц или неделя (prorate: неделя внутри месяца)
  */
-export function buildFp({ entries, level, period, revenueCats }) {
+export function buildFp({ entries, et, R, period, revenueCats }) {
   const { from, to, prorate = false } = period
   const rev = revenueOf(entries, from, to, revenueCats)
   const facts = factsOf(entries, from, to, { prorate })
   const revenue = rev.sum
-  const rows = level.rows.map((lr) => {
-    const f = facts.funds.get(lr.key)
-    const plan = revenue * ratioOf(level, lr.key)
-    const fact = f?.total ?? 0
-    const sources = new Set((f?.ops ?? []).map((o) => o.by))
-    const source = lr.fund.fact_source === 'accrual' ? 'accrual' : sources.has('accrual') ? 'mixed' : 'date'
-    return {
-      key: lr.key,
-      name: lr.name,
-      block: lr.block,
-      owner: lr.owner,
-      fund: lr.fund,
-      source,
-      prorated: prorate && (source === 'accrual' || source === 'mixed'),
-      plan,
-      fact,
-      dev: plan - fact,
-      devPct: Math.abs(plan) >= 1 ? (plan - fact) / Math.abs(plan) : null,
-      ops: f?.ops ?? [],
+  const pctOf = (key) => et?.funds?.[key]?.pct ?? 0
+  const sourceOf = (f, ops) => {
+    const by = new Set(ops.map((o) => o.by))
+    return f.fact_source === 'accrual' ? 'accrual' : by.has('accrual') ? 'mixed' : 'date'
+  }
+  const mk = (f, plan, fact, actual, ops, base) => ({
+    key: f.key,
+    name: f.name,
+    block: f.block,
+    owner: !!f.owner_fund,
+    fund: f,
+    source: f.owner_fund ? 'pct' : sourceOf(f, ops),
+    prorated: prorate && f.fact_source === 'accrual',
+    pct: f.key === 'charity' && et?.funds?.charity?.pct == null ? null : pctOf(f.key),
+    base,
+    plan,
+    fact,
+    actual,
+    ops,
+  })
+  // 1) прямые: % × выручка
+  const variable = R.funds.filter((f) => f.block === 'variable').map((f) => {
+    const x = facts.funds.get(f.key)
+    return mk(f, revenue * pctOf(f.key), x?.total ?? 0, x?.total ?? 0, x?.ops ?? [], 'revenue')
+  })
+  const marginPlan = revenue - variable.reduce((a, r) => a + r.plan, 0)
+  const marginFact = revenue - variable.reduce((a, r) => a + r.fact, 0)
+  // 2) остальное: % × маржа плана; владелец — и факт % × маржа факта
+  const ofDiv = et?.funds?.charity?.ofDividends ?? 0
+  const rest = R.funds.filter((f) => f.block !== 'variable').map((f) => {
+    const x = facts.funds.get(f.key)
+    const actual = x?.total ?? 0
+    if (!f.owner_fund) return mk(f, marginPlan * pctOf(f.key), actual, actual, x?.ops ?? [], 'margin')
+    if (f.key === 'charity' && et?.funds?.charity?.pct == null) {
+      const d = pctOf('dividends')
+      return mk(f, marginPlan * d * ofDiv, marginFact * d * ofDiv, actual, x?.ops ?? [], 'margin')
     }
+    return mk(f, marginPlan * pctOf(f.key), marginFact * pctOf(f.key), actual, x?.ops ?? [], 'margin')
+  })
+  const rows = variable.concat(rest).map((r) => {
+    const dev = r.owner ? r.fact - r.plan : r.plan - r.fact
+    const basePlan = r.base === 'revenue' ? revenue : marginPlan
+    return { ...r, dev, devPct: Math.abs(basePlan) >= 1 ? dev / basePlan : null }
   })
   const sum = (pred, k) => rows.filter(pred).reduce((a, r) => a + r[k], 0)
-  const variable = (k) => sum((r) => r.block === 'variable', k)
   const costs = (k) => sum((r) => !r.owner, k)
-  const owner = (k) => sum((r) => r.owner, k)
-  const line = (plan, fact) => ({ plan, fact, dev: fact - plan, devPct: Math.abs(plan) >= 1 ? (fact - plan) / Math.abs(plan) : null })
-
-  const marginPlan = revenue - variable('plan')
-  const marginFact = revenue - variable('fact')
+  // Остаток — как в таблице: благотворительность внутри дивидендов, в остаток не вычитается.
+  const ownerNoCharity = (k) => sum((r) => r.owner && r.key !== 'charity', k)
+  const line = (plan, fact, base = revenue) => ({ plan, fact, dev: fact - plan, devPct: Math.abs(base) >= 1 ? (fact - plan) / base : null })
   const netPlan = revenue - costs('plan')
   const netFact = revenue - costs('fact')
   // Дыры: перерасходы по расходам (не фонды владельца), сверху вниз — прямые важнее постоянных.
@@ -63,14 +83,13 @@ export function buildFp({ entries, level, period, revenueCats }) {
     from,
     to,
     prorate,
-    // План выручки — средняя выручка версии; неделя и идущий месяц — долей прошедших дней.
-    revenue: { ...line(level.revenue * spanShare(from, to), revenue), gross: rev.gross, acquiring: rev.acquiring, ops: rev.ops },
+    revenue: { ...line(revenue, revenue), gross: rev.gross, acquiring: rev.acquiring, ops: rev.ops },
     rows,
     margin: line(marginPlan, marginFact),
     netProfit: line(netPlan, netFact),
     profitability: { plan: div(netPlan, revenue), fact: div(netFact, revenue) },
-    remainder: line(netPlan - owner('plan'), netFact - owner('fact')),
-    owner: line(owner('plan'), owner('fact')),
+    remainder: line(netPlan - ownerNoCharity('plan'), netFact - ownerNoCharity('fact')),
+    owner: line(sum((r) => r.owner, 'plan'), sum((r) => r.owner, 'fact')),
     holes,
     unassigned: facts.unassigned,
     refunds: facts.refunds,
@@ -81,9 +100,9 @@ export function buildFp({ entries, level, period, revenueCats }) {
  * Ряды для графика и подсказок: по месяцам, нарастающим итогом с 1-го числа на конец каждой недели
  * (главный недельный вид, ТЗ: план = выручка с начала месяца × доли уровня) и по отдельным неделям
  * (справочно: внутри недели закупки скачут).
- * @param levelFor (month) → computeLevel(...) версии месяца
+ * @param etalonFor (month) → эталон месяца из таблицы
  */
-export function buildSeries({ entries, levelFor, firstMonth, today, revenueCats }) {
+export function buildSeries({ entries, etalonFor, R, firstMonth, today, revenueCats }) {
   const cur = monthOf(today)
   const point = (fp, key, label, partial) => ({
     key,
@@ -103,16 +122,16 @@ export function buildSeries({ entries, levelFor, firstMonth, today, revenueCats 
   const weeks = []
   const mtd = []
   for (const m of monthsBetween(`${firstMonth}-01`, `${cur}-01`)) {
-    const level = levelFor(m)
-    if (!level) continue
+    const et = etalonFor(m)
+    if (!et) continue
     const to = m === cur ? String(today).slice(0, 10) : monthEnd(m)
-    months.push(point(buildFp({ entries, level, period: { from: `${m}-01`, to }, revenueCats }), m, m, m === cur))
+    months.push(point(buildFp({ entries, et, R, period: { from: `${m}-01`, to }, revenueCats }), m, m, m === cur))
     for (const w of weeksOf(m)) {
       if (w.from > String(today).slice(0, 10)) break
       const wTo = w.to > String(today).slice(0, 10) ? String(today).slice(0, 10) : w.to
-      weeks.push(point(buildFp({ entries, level, period: { from: w.from, to: wTo, prorate: true }, revenueCats }), w.key, w.label, wTo !== w.to))
+      weeks.push(point(buildFp({ entries, et, R, period: { from: w.from, to: wTo, prorate: true }, revenueCats }), w.key, w.label, wTo !== w.to))
       const mon = w.label.split(' ').pop()
-      mtd.push(point(buildFp({ entries, level, period: { from: `${m}-01`, to: wTo, prorate: true }, revenueCats }), w.key, `1–${Number(wTo.slice(8, 10))} ${mon}`, wTo !== w.to))
+      mtd.push(point(buildFp({ entries, et, R, period: { from: `${m}-01`, to: wTo, prorate: true }, revenueCats }), w.key, `1–${Number(wTo.slice(8, 10))} ${mon}`, wTo !== w.to))
     }
   }
   return { months, weeks, mtd }
@@ -137,8 +156,9 @@ export function ownerFunds(months, { start, opening = {}, charityPctFor = () => 
     for (const k of keys) {
       const r = row(k)
       const before = bal[k]
-      const plan = r?.plan ?? 0
-      const fact = r?.fact ?? 0
+      // Отложено = % × маржа факта (так фонд и пополняется по методике); потрачено — реальные операции.
+      const plan = r?.fact ?? 0
+      const fact = r?.actual ?? 0
       const over = Math.max(0, fact - Math.max(before + plan, 0))
       bal[k] = before + plan - fact
       funds[k] = { before, plan, fact, after: bal[k], over }
@@ -154,7 +174,7 @@ export function ownerFunds(months, { start, opening = {}, charityPctFor = () => 
       pool,
       charity,
       recommended: pool - charity,
-      withdrawn: divRow?.fact ?? 0,
+      withdrawn: divRow?.actual ?? 0,
     })
   }
   return out
@@ -163,7 +183,7 @@ export function ownerFunds(months, { start, opening = {}, charityPctFor = () => 
 /**
  * Положение графика и что делать (ТЗ, таблица «Индикаторы»). Смотрим последний закрытый период
  * (неделю и месяц) к предыдущему.
- * @param s { months, weeks } buildSeries; level — действующая версия; avgRevenue — средняя выручка
+ * @param s { months, weeks } buildSeries; level — { profitability, dividends, revenue } эталона; avgRevenue — средняя выручка
  *        за последние 3 закрытых месяца; debt — в периоде пришли кредит/заём или есть платежи по долгам
  */
 export function indicators({ points, level, settings = {}, debt = false, avgRevenue = null }) {
@@ -206,8 +226,8 @@ export function indicators({ points, level, settings = {}, debt = false, avgReve
  * меньше нуля — 0.
  * @param projects adesk_projects (type, act_date, archived, finished, deal_amount)
  */
-export function openOrders({ entries, projects, level }) {
-  const pct = level ? ratioOf(level, 'purchases') : 0
+export function openOrders({ entries, projects, et }) {
+  const pct = et?.funds?.purchases?.pct ?? 0
   const by = new Map()
   for (const e of entries) {
     const pid = Number(e.t.project_id)

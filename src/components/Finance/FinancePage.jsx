@@ -12,18 +12,21 @@ import {
   deleteLevelDraft,
   loadFpSettings,
   loadProjects,
+  loadSheetEtalon,
 } from '../../lib/api/finance'
 import { listProfiles } from '../../lib/api/profiles'
 import { buildDds } from '../../lib/finance/dds'
 import { buildEntries } from '../../lib/finance/layer'
 import { levelAverages, computeLevel, versionFor, draftFrom, okladOf } from '../../lib/finance/level'
 import { buildSeries, ownerFunds, indicators, openOrders, cashNow } from '../../lib/finance/fp'
+import { parseSheetEtalon, etalonFor, okladsFromEtalon, withSheetSources } from '../../lib/finance/sheetEtalon'
 import { salesOf } from '../../lib/finance/sales'
 import { nextMonth } from '../../lib/finance/opening'
 import DdsTable from './DdsTable'
 import FpView from './FpView'
 import LevelView from './LevelView'
 import NeedView from './NeedView'
+import SheetEtalonView from './SheetEtalonView'
 import './Finance.css'
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
@@ -51,9 +54,11 @@ const readTab = () => {
 }
 
 // Вкладка «Финансы»: ФП план/факт (главное — график чистой прибыли), Уровень необходимости (идеальная
-// картина по доходам: сколько нужно выручки, один), Эталон (идеальная картина по расходам: распределение
-// среднего дохода по фондам, версии — по нему считается план ФП) и ДДС по фондам. Все три читают один слой данных Adesk (src/lib/finance/layer.js). Учёт общий
-// на компанию — переключатель бренда здесь не действует.
+// картина по доходам: сколько нужно выручки, один), Эталон (идеальная картина по расходам) и ДДС по фондам.
+// Эталон — из Google-таблицы (лист «фп планфакт мес», решение владельца 23.11.2026: «принципы берутся
+// из таблицы»): по нему план ФП и оклады в ДДС. Расчёт эталона по Adesk (fin_levels) — только подсказка.
+// Все читают один слой данных Adesk (src/lib/finance/layer.js). Учёт общий на компанию — переключатель
+// бренда здесь не действует.
 export default function FinancePage() {
   const { profile, caps } = useSession()
   const ownerOk = can(caps, 'finance_owner')
@@ -61,6 +66,7 @@ export default function FinancePage() {
   const [month, setMonth] = useState(() => todayIso().slice(0, 7))
   const [base, setBase] = useState(null)
   const [levels, setLevels] = useState(null)
+  const [sheet, setSheet] = useState(undefined)
   const [levelSel, setLevelSel] = useState(null)
   const [opening, setOpening] = useState(null)
   const [names, setNames] = useState(new Map())
@@ -69,10 +75,11 @@ export default function FinancePage() {
   const today = todayIso()
 
   useEffect(() => {
-    Promise.all([loadFinanceRefs(), loadAllTxs(), loadLevels(), loadFpSettings(), loadProjects()])
-      .then(([refs, txs, lv, settings, projects]) => {
+    Promise.all([loadFinanceRefs(), loadAllTxs(), loadLevels(), loadFpSettings(), loadProjects(), loadSheetEtalon()])
+      .then(([refs, txs, lv, settings, projects, sh]) => {
         setBase({ refs, txs, settings, projects })
         setLevels(lv)
+        setSheet(sh)
       })
       .catch((e) => setError(e.message))
     listProfiles()
@@ -93,9 +100,12 @@ export default function FinancePage() {
   }, [month, base])
 
   const calc = useMemo(() => {
-    if (!base || !levels) return null
+    if (!base || !levels || sheet === undefined) return null
     const { refs, txs, settings, projects } = base
-    const R = refs.R
+    const et = parseSheetEtalon(sheet?.data)
+    const etFor = (m) => etalonFor(et, m)
+    const sheetOkl = okladsFromEtalon(et)
+    const R = withSheetSources(refs.R, et) // «откуда факт» — столбец B таблицы
     const revCats = settings.revenue_categories
     const okl = new Map()
     const okladsOf = (v) => {
@@ -104,7 +114,9 @@ export default function FinancePage() {
       return okl.get(v.id)
     }
     const itemKey = (id) => R.itemById.get(id)?.key
-    const entries = buildEntries(txs, R, { okladFor: (person, m) => okladsOf(versionFor(levels, m))?.get(itemKey(person.item_id)) })
+    // Оклады — из эталона таблицы; нет его — из расчёта хаба (подсказка).
+    const okladsFor = (m) => (sheetOkl.size ? sheetOkl : okladsOf(versionFor(levels, m)))
+    const entries = buildEntries(txs, R, { okladFor: (person, m) => okladsFor(m)?.get(itemKey(person.item_id)) })
     const cache = new Map()
     const calcFor = (v) => {
       if (!v) return null
@@ -114,15 +126,14 @@ export default function FinancePage() {
       }
       return cache.get(v.id)
     }
-    const levelFor = (m) => calcFor(versionFor(levels, m))?.level ?? null
-    const series = buildSeries({ entries, levelFor, firstMonth: FIRST, today, revenueCats: revCats })
+    const series = et ? buildSeries({ entries, etalonFor: etFor, R, firstMonth: FIRST, today, revenueCats: revCats }) : { months: [], weeks: [], mtd: [] }
     const owner = ownerFunds(series.months, {
       start: settings.owner_start,
       opening: settings.owner_opening,
-      charityPctFor: (m) => versionFor(levels, m)?.inputs?.charity_pct ?? 0,
+      charityPctFor: (m) => (etFor(m)?.funds?.charity?.ofDividends ?? 0) * 100,
     })
     const curVersion = versionFor(levels, today.slice(0, 7))
-    const curLevel = calcFor(curVersion)?.level ?? null
+    const curLevel = et ? { profitability: et.profitability, dividends: et.funds.dividends?.sum ?? 0, revenue: et.revenue } : null
     const closed = series.months.filter((p) => !p.partial)
     const last3 = closed.slice(-3)
     const avgRevenue = last3.length ? last3.reduce((a, p) => a + p.revenue, 0) / last3.length : null
@@ -140,15 +151,15 @@ export default function FinancePage() {
       if (!acts.has(m)) acts.set(m, salesOf(m, { projects, txs: txs.filter((t) => !t.is_planned), R }).revenue)
       return acts.get(m)
     }
-    const orders = openOrders({ entries, projects, level: curLevel })
+    const orders = openOrders({ entries, projects, et })
     const cash = cashNow(refs.raw.accounts)
-    return { R, entries, calcFor, levelFor, series, owner, hints, curVersion, actRevenue, okladsOf, orders, cash }
-  }, [base, levels, today])
+    return { R, et, entries, calcFor, series, owner, hints, curVersion, actRevenue, okladsFor, orders, cash }
+  }, [base, levels, sheet, today])
 
   const dds = useMemo(() => {
     if (!calc || opening == null) return null
-    return buildDds({ month, txs: base.txs, R: calc.R, opening, okladByItem: calc.okladsOf(versionFor(levels, month)) })
-  }, [calc, opening, month, base, levels])
+    return buildDds({ month, txs: base.txs, R: calc.R, opening, okladByItem: calc.okladsFor(month) })
+  }, [calc, opening, month, base])
 
   const choose = (k) => {
     setTab(k)
@@ -195,7 +206,6 @@ export default function FinancePage() {
     })
   }
 
-  const fpLevel = calc?.curVersion ? { version: calc.curVersion } : null
   const sortedLevels = levels ? [...levels].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) : []
 
   return (
@@ -228,8 +238,7 @@ export default function FinancePage() {
       {calc && tab === 'fp' && (
         <FpView
           series={calc.series}
-          level={fpLevel}
-          levelDraft={calc.curVersion?.status !== 'approved'}
+          sheet={sheet}
           ownerOk={ownerOk}
           owner={calc.owner}
           hints={calc.hints}
@@ -241,6 +250,7 @@ export default function FinancePage() {
         />
       )}
       {calc && tab === 'need' && <NeedView refs={base.refs} txs={base.txs} actorId={profile?.id ?? null} />}
+      {calc && tab === 'level' && <SheetEtalonView et={calc.et} updatedAt={sheet?.updated_at} />}
       {calc && tab === 'level' && (
         <LevelView
           versions={sortedLevels}
