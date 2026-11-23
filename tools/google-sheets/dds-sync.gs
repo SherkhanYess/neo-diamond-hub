@@ -213,7 +213,17 @@ function syncFp() {
       const H = col + 3
       const I = col + 4
       sh.getRange(R.revenue, F).setFormulaR1C1('=RC[2]') // план выручки = факт
-      for (const r of ownerRows) sh.getRange(r, H).setFormulaR1C1(`=RC[-1]*R${R.margin}C`) // владелец: % × маржа факта
+      // Владелец: % × маржа факта. Нет % в эталоне (D), а в C формула (благотворительность = 2,5% от
+      // дивидендов) — план и факт по той же формуле, ЦЕЛЬ пустая.
+      for (const r of ownerRows) {
+        const pct = sh.getRange(r, 4).getValue()
+        const cf = sh.getRange(r, 3).getFormulaR1C1()
+        if (typeof pct !== 'number' && cf) {
+          sh.getRange(r, F).setFormulaR1C1(cf)
+          sh.getRange(r, H).setFormulaR1C1(cf)
+          sh.getRange(r, col + 2).clearContent()
+        } else sh.getRange(r, H).setFormulaR1C1(`=RC[-1]*R${R.margin}C`)
+      }
       for (const r of variableRows.concat([R.revenue, R.variable])) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
       for (const r of marginRows) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
       if (R.margin) sh.getRange(R.margin, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
@@ -250,7 +260,7 @@ function fpBlock(sh, col, m, R, last) {
   // ЦЕЛЬ %: где в блоке-образце стоит число — подставить текущий процент эталона (D).
   const tpl = sh.getRange(1, FP_FIRST_COL + 2, last, 1).getValues()
   const d = sh.getRange(1, 4, last, 1).getValues()
-  const g = tpl.map((x, i) => [i >= 2 && typeof x[0] === 'number' && typeof d[i][0] === 'number' ? d[i][0] : x[0]])
+  const g = tpl.map((x, i) => [i >= 2 && typeof x[0] === 'number' ? (typeof d[i][0] === 'number' ? d[i][0] : '') : x[0]])
   sh.getRange(1, col + 2, last, 1).setValues(g)
   // Факт нового месяца — пустой (формулы остаются).
   const h = sh.getRange(3, col + 3, last - 2, 1)
