@@ -171,12 +171,16 @@ function norm(s) {
 //     процент факта — формулой;
 //   • фонды владельца (дивиденды, благотворительность, развитие, резерв) — процент × маржа
 //     и в плане, и в факте.
-// Блок месяца — 5 столбцов: название · План · ЦЕЛЬ % · Факт · % факта. Первый — «ОКТЯБРЬ» (E:I).
+// Блок месяца — 7 столбцов: название · План · ЦЕЛЬ % · Факт · % факта · Отклонения сумма · Отклонения
+// процент. Первый — «ОКТЯБРЬ» (E:K). Отклонение: у расходов план − факт (минус — перерасход), у выручки,
+// маржи, остатка, прибыли и фондов владельца — факт − план; минус подсвечивается красным.
 // Нового месяца нет — блок копируется с октября, проценты ЦЕЛИ берутся из столбца D на этот момент
 // (смена эталона старые месяцы не переписывает).
 const FP_SHEET_PREFIX = 'фп план'
 const FP_FIRST_MONTH = '2026-10'
 const FP_FIRST_COL = 5 // E
+const FP_W = 7 // ширина блока месяца
+const FP_DEV = ['Отклонения сумма', 'Отклонения процент']
 const FP_OWNER = ['фонд дивидендов', 'фонд благотворительности', 'фонд развития', 'резервный фонд']
 
 function syncFp() {
@@ -204,8 +208,11 @@ function syncFp() {
     const variableRows = ['фонд налогов', 'фонд зп процент', 'фонд сдельной', 'фонд закупок', 'фонд транспортных'].map(rowOf).filter(Boolean)
     const ownerRows = FP_OWNER.map(rowOf).filter(Boolean)
     const marginRows = labels.map((l, i) => i + 1).filter((r) => r > R.margin && r < R.rest && /^фонд |^резервный фонд/.test(labels[r - 1]))
+    fpWiden(sh, last)
     let col = FP_FIRST_COL
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
+    const goodRows = [R.revenue, R.margin, R.rest, R.profit].concat(ownerRows).filter(Boolean)
+    const costRows = variableRows.concat([R.variable], marginRows.filter((r) => ownerRows.indexOf(r) < 0)).filter(Boolean)
     for (const m of body.months) {
       fpBlock(sh, col, m, R, last)
       // Формулы листа по правилам (только наши ячейки: план выручки, факт владельца, % факта, итоги).
@@ -258,20 +265,39 @@ function syncFp() {
         }
         if (r) sh.getRange(r, H).setValue(/начисл/.test(src[fr - 1]) ? x.accrual : x.date)
       }
+      // Отклонения: сумма (Q) и процент (R) — от плана и ЦЕЛИ блока.
+      sh.getRange(1, col + 5, 1, 2).setValues([FP_DEV])
+      const G = sh.getRange(1, col + 2, last, 1).getValues()
+      for (const r of costRows.concat(goodRows)) {
+        const good = goodRows.indexOf(r) >= 0
+        sh.getRange(r, col + 5).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
+        const hasPct = typeof G[r - 1][0] === 'number' && r !== R.rest
+        if (hasPct) sh.getRange(r, col + 6).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
+        else sh.getRange(r, col + 6).clearContent()
+      }
       sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · месяц идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
-      col += 5
+      col += FP_W
     }
     // Формат: суммы — тенге, доли — проценты (эталон C/D и каждый блок: План · ЦЕЛЬ · Факт · %).
     const MONEY = '#,##0" ₸"'
     const PCT = '0.00%'
     sh.getRange(3, 3, last - 2, 1).setNumberFormat(MONEY)
     sh.getRange(3, 4, last - 2, 1).setNumberFormat(PCT)
-    for (let c = FP_FIRST_COL; c < col; c += 5) {
+    const red = []
+    for (let c = FP_FIRST_COL; c < col; c += FP_W) {
       sh.getRange(3, c + 1, last - 2, 1).setNumberFormat(MONEY)
       sh.getRange(3, c + 2, last - 2, 1).setNumberFormat(PCT)
       sh.getRange(3, c + 3, last - 2, 1).setNumberFormat(MONEY)
       sh.getRange(3, c + 4, last - 2, 1).setNumberFormat(PCT)
+      sh.getRange(3, c + 5, last - 2, 1).setNumberFormat(MONEY)
+      sh.getRange(3, c + 6, last - 2, 1).setNumberFormat(PCT)
+      red.push(sh.getRange(3, c + 5, last - 2, 2))
     }
+    // Красный — отрицательное отклонение (правило пересобирается каждый раз, чужие правила не трогаем).
+    const mine = (rule) => rule.getRanges().some((rg) => rg.getRow() === 3 && FP_DEV.indexOf(String(sh.getRange(1, rg.getColumn()).getValue())) === 0)
+    const rules = sh.getConditionalFormatRules().filter((rule) => !mine(rule))
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setBackground('#E06666').setRanges(red).build())
+    sh.setConditionalFormatRules(rules)
   } finally {
     lock.releaseLock()
   }
@@ -280,8 +306,8 @@ function syncFp() {
 /** Блок месяца есть? Нет — копия блока октября, проценты ЦЕЛИ — из столбца D сейчас. */
 function fpBlock(sh, col, m, R, last) {
   if (norm(sh.getRange(1, col).getValue()) === norm(m.title)) return
-  if (sh.getMaxColumns() < col + 4) sh.insertColumnsAfter(sh.getMaxColumns(), col + 4 - sh.getMaxColumns())
-  sh.getRange(1, FP_FIRST_COL, last, 5).copyTo(sh.getRange(1, col, last, 5))
+  if (sh.getMaxColumns() < col + FP_W - 1) sh.insertColumnsAfter(sh.getMaxColumns(), col + FP_W - 1 - sh.getMaxColumns())
+  sh.getRange(1, FP_FIRST_COL, last, FP_W).copyTo(sh.getRange(1, col, last, FP_W))
   sh.getRange(1, col).setValue(m.title)
   // ЦЕЛЬ %: где в блоке-образце стоит число — подставить текущий процент эталона (D).
   const tpl = sh.getRange(1, FP_FIRST_COL + 2, last, 1).getValues()
@@ -292,4 +318,18 @@ function fpBlock(sh, col, m, R, last) {
   const h = sh.getRange(3, col + 3, last - 2, 1)
   const hf = h.getFormulas()
   h.setValues(hf.map((x) => [x[0] && x[0].trim() !== '=' ? x[0] : '']))
+}
+
+/** Блоки старой ширины (5 столбцов) — вставить по 2 столбца под отклонения (справа налево). */
+function fpWiden(sh, last) {
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map((x) => String(x).trim().toUpperCase())
+  const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ', 'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ']
+  const starts = head.map((x, i) => (i + 1 >= FP_FIRST_COL && MONTHS.indexOf(x) >= 0 ? i + 1 : 0)).filter(Boolean)
+  for (const s of starts.reverse()) {
+    // Лишняя копия «Факт · %» сразу за блоком (вставляли столбцы руками) — убрать.
+    if (String(sh.getRange(1, s + 5).getValue()).trim() === 'Факт') sh.deleteColumns(s + 5, 2)
+    if (String(sh.getRange(1, s + 5).getValue()).trim() === FP_DEV[0]) continue
+    sh.insertColumnsAfter(s + 4, 2)
+    sh.getRange(1, s + 5, 1, 2).setValues([FP_DEV])
+  }
 }
