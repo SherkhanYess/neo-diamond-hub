@@ -172,8 +172,8 @@ function norm(s) {
 //   • фонды владельца (дивиденды, благотворительность, развитие, резерв) — процент × маржа
 //     и в плане, и в факте.
 // Блок месяца — 7 столбцов: название · План · ЦЕЛЬ % · Факт · % факта · Отклонения сумма · Отклонения
-// процент. Первый — «ОКТЯБРЬ» (E:K). Отклонение: у расходов план − факт (минус — перерасход), у выручки,
-// маржи, остатка, прибыли и фондов владельца — факт − план; минус подсвечивается красным.
+// процент. Первый — «ОКТЯБРЬ» (E:K). Отклонение по смыслу: у расходов план − факт, у выручки, маржи,
+// остатка, прибыли и фондов владельца — факт − план; минус (хуже плана) — красный, плюс — зелёный.
 // Нового месяца нет — блок копируется с октября, проценты ЦЕЛИ берутся из столбца D на этот момент
 // (смена эталона старые месяцы не переписывает).
 const FP_SHEET_PREFIX = 'фп план'
@@ -213,6 +213,27 @@ function syncFp() {
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
     const goodRows = [R.revenue, R.margin, R.rest, R.profit].concat(ownerRows).filter(Boolean)
     const costRows = variableRows.concat([R.variable], marginRows.filter((r) => ownerRows.indexOf(r) < 0)).filter(Boolean)
+    const cF = sh.getRange(1, 3, last, 1).getFormulasR1C1()
+    const cV = sh.getRange(1, 3, last, 1).getValues()
+    const isFundLabel = (l) => /^фонд |^резервный фонд|^остаток|^прибыль/.test(l)
+    // Итоговые строки эталона между маржой и остатком (не фонды): своя формула в C.
+    const aggRows = labels.map((l, i) => i + 1).filter((r) => r > R.margin && r < R.rest && cF[r - 1][0] && !isFundLabel(labels[r - 1]))
+    // Строки внутри фонда: под фондом с формулой SUM, до следующего фонда, с числом в C.
+    const subRows = []
+    for (const fr of marginRows) {
+      if (ownerRows.indexOf(fr) >= 0 || !/^=SUM\(/i.test(cF[fr - 1][0])) continue
+      for (let r = fr + 1; r <= last && !isFundLabel(labels[r - 1]) && aggRows.indexOf(r) < 0; r++) {
+        if (typeof cV[r - 1][0] === 'number' && labels[r - 1]) subRows.push([r, fr])
+      }
+    }
+    // База процента: прямые и итоги по выручке — от выручки, остальное — от маржи.
+    const revBase = new Set(variableRows.concat([R.revenue, R.variable, R.margin, R.profit, R.rest]))
+    // Итоги, куда входят фонды владельца (Суммы расчетов, Расходы управления), — без отклонений:
+    // растут вместе с маржой, «хорошо/плохо» у них не определить.
+    const cA = sh.getRange(1, 3, last, 1).getFormulas()
+    const withOwner = (r) => ownerRows.some((o) => new RegExp(`[A-Z]+\\$?${o}(?!\\d)`).test(cA[r - 1][0]))
+    const devRows = costRows.concat(aggRows.filter((r) => !withOwner(r)), subRows.map((x) => x[0]), goodRows)
+    const noDev = aggRows.filter(withOwner)
     for (const m of body.months) {
       fpBlock(sh, col, m, R, last)
       // Формулы листа по правилам (только наши ячейки: план выручки, факт владельца, % факта, итоги).
@@ -265,16 +286,28 @@ function syncFp() {
         }
         if (r) sh.getRange(r, H).setValue(/начисл/.test(src[fr - 1]) ? x.accrual : x.date)
       }
-      // Отклонения: сумма (Q) и процент (R) — от плана и ЦЕЛИ блока.
-      sh.getRange(1, col + 5, 1, 2).setValues([FP_DEV])
-      const G = sh.getRange(1, col + 2, last, 1).getValues()
-      for (const r of costRows.concat(goodRows)) {
-        const good = goodRows.indexOf(r) >= 0
-        sh.getRange(r, col + 5).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
-        const hasPct = typeof G[r - 1][0] === 'number' && r !== R.rest
-        if (hasPct) sh.getRange(r, col + 6).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
-        else sh.getRange(r, col + 6).clearContent()
+      // Итоги из эталона (Суммы расчетов, Расходы управления, Условно-постоянные) — та же формула, что в C.
+      for (const r of aggRows) {
+        sh.getRange(r, F).setFormulaR1C1(cF[r - 1][0])
+        sh.getRange(r, H).setFormulaR1C1(cF[r - 1][0])
+        sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
       }
+      // Строки внутри фонда (люди, города, подписки): план = план фонда × доля строки в эталоне (C).
+      for (const [r, fr] of subRows) {
+        sh.getRange(r, F).setFormulaR1C1(`=R${fr}C*RC3/R${fr}C3`)
+        sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
+      }
+      // Отклонения по смыслу: у расходов план − факт, у выручки, маржи, остатка, прибыли и фондов
+      // владельца — факт − план. Процент = отклонение ÷ плановая база (выручка или маржа плана) — знак
+      // всегда как у суммы.
+      sh.getRange(1, col + 5, 1, 2).setValues([FP_DEV])
+      for (const r of devRows) {
+        const good = goodRows.indexOf(r) >= 0
+        const b = revBase.has(r) ? R.revenue : R.margin
+        sh.getRange(r, col + 5).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
+        sh.getRange(r, col + 6).setFormulaR1C1(`=RC[-1]/R${b}C[-5]`)
+      }
+      for (const r of noDev) sh.getRange(r, col + 5, 1, 2).clearContent()
       sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · месяц идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
       col += FP_W
     }
@@ -296,7 +329,9 @@ function syncFp() {
     // Красный — отрицательное отклонение (правило пересобирается каждый раз, чужие правила не трогаем).
     const mine = (rule) => rule.getRanges().some((rg) => rg.getRow() === 3 && FP_DEV.indexOf(String(sh.getRange(1, rg.getColumn()).getValue())) === 0)
     const rules = sh.getConditionalFormatRules().filter((rule) => !mine(rule))
-    rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setBackground('#E06666').setRanges(red).build())
+    // Знак отклонения уже по смыслу: минус — хуже плана (красный), плюс — лучше плана (зелёный).
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.005).setBackground('#E06666').setRanges(red).build())
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.005).setBackground('#B6D7A8').setRanges(red).build())
     sh.setConditionalFormatRules(rules)
   } finally {
     lock.releaseLock()
