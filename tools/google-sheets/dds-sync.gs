@@ -243,8 +243,34 @@ function syncFp() {
         if (!r) continue
         sh.getRange(r, H).setValue(/начисл/.test(src[r - 1]) ? x.accrual : x.date)
       }
+      // Расшифровки фонда (оклады по людям, аренда по городам, подписки) — под своим фондом,
+      // источник — как у фонда (столбец B строки фонда).
+      for (const x of m.items || []) {
+        const fr = rowOf(x.fund)
+        if (!fr) continue
+        let r = 0
+        for (let i = fr; i < labels.length; i++) {
+          if (/^фонд |^резервный фонд|^остаток|^прибыль/.test(labels[i])) break
+          if (labels[i].indexOf(norm(x.match)) === 0) {
+            r = i + 1
+            break
+          }
+        }
+        if (r) sh.getRange(r, H).setValue(/начисл/.test(src[fr - 1]) ? x.accrual : x.date)
+      }
       sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · месяц идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
       col += 5
+    }
+    // Формат: суммы — тенге, доли — проценты (эталон C/D и каждый блок: План · ЦЕЛЬ · Факт · %).
+    const MONEY = '#,##0" ₸"'
+    const PCT = '0.00%'
+    sh.getRange(3, 3, last - 2, 1).setNumberFormat(MONEY)
+    sh.getRange(3, 4, last - 2, 1).setNumberFormat(PCT)
+    for (let c = FP_FIRST_COL; c < col; c += 5) {
+      sh.getRange(3, c + 1, last - 2, 1).setNumberFormat(MONEY)
+      sh.getRange(3, c + 2, last - 2, 1).setNumberFormat(PCT)
+      sh.getRange(3, c + 3, last - 2, 1).setNumberFormat(MONEY)
+      sh.getRange(3, c + 4, last - 2, 1).setNumberFormat(PCT)
     }
   } finally {
     lock.releaseLock()

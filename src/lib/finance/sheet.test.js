@@ -45,6 +45,11 @@ describe('факт для листа «фп планфакт мес»', () => {
     expect(v('purchases').date).toBeCloseTo(25474922, -1) // по оплате
     expect(v('taxes').accrual).toBeCloseTo(508475, -1) // начислено за октябрь
     expect(v('taxes').date).toBeCloseTo(838475, -1) // оплачено в октябре (налог за сентябрь)
+    const it = (k) => m.items.find((x) => x.key === k)
+    expect(it('salaries.danelya')).toMatchObject({ match: 'Денеля', fund: 'Фонд оплаты труда', accrual: 300000 })
+    expect(it('rent.almaty').accrual).toBe(1500000)
+    const salaries = m.items.filter((x) => x.key.startsWith('salaries.')).reduce((a, x) => a + x.accrual, 0)
+    expect(salaries).toBeCloseTo(v('salaries').accrual, 0) // оклады по людям = фонд
     expect(m.rows.some((r) => ['dividends', 'charity', 'development', 'reserve'].includes(r.key))).toBe(false) // фонды владельца — % в листе
   })
   it('идущий месяц — по сегодня', () => {

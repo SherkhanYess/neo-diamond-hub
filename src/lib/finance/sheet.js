@@ -175,11 +175,36 @@ export const FP_SHEET_ROWS = {
   other: 'Фонд прочих',
 }
 
+/** Строки-расшифровки фонда в листе (начало названия) ← ключ строки хаба; ищутся под своим фондом. */
+export const FP_SHEET_ITEMS = {
+  'rent.almaty': 'Алматы',
+  'rent.astana': 'Астана',
+  'salaries.danelya': 'Денеля',
+  'salaries.almas': 'Алмас',
+  'salaries.ablay': 'Аблай',
+  'salaries.gaukhar': 'Гаухар',
+  'salaries.aruzhan': 'Аружан',
+  'salaries.mukhamed': 'Мухамед',
+  'salaries.nargiza': 'Наргиза',
+  'salaries.accountant': 'Бухгалтер',
+  'salaries.aisultan': 'Айсултан',
+  'salaries.designer': 'Дизайнер',
+  'other.internet': 'Интернет',
+  'other.amocrm': 'Amo CRM',
+  'other.adesk': 'Adesk',
+  'other.kelesu': 'Kelesu',
+  'other.bitrix': 'Битрикс',
+  'other.meta': 'Meta',
+  'other.claude': 'Claude',
+  'other.wazzup': 'Wazzup',
+  'other.trustme': 'Trust me',
+}
+
 const withSource = (entries, source) => entries.map((e) => (e.parts.length ? { ...e, parts: e.parts.map((p) => ({ ...p, source })) } : e))
 
 /**
  * Сырьё месяца для листа ФП. Идущий месяц — по сегодняшний день.
- * @returns { month, title, to, partial, revenue, rows: [{ key, match, date, accrual }] }
+ * @returns { month, title, to, partial, revenue, rows: [{ key, match, date, accrual }], items: [{ key, match, fund, date, accrual }] }
  */
 export function fpMonth(entries, month, { today, revenueCats }) {
   const end = monthEnd(month)
@@ -200,5 +225,15 @@ export function fpMonth(entries, month, { today, revenueCats }) {
       date: round(byDate.funds.get(key)?.total ?? 0),
       accrual: round(byAccrual.funds.get(key)?.total ?? 0),
     })),
+    items: Object.entries(FP_SHEET_ITEMS).map(([key, match]) => {
+      const fund = key.split('.')[0]
+      return {
+        key,
+        match,
+        fund: FP_SHEET_ROWS[fund],
+        date: round(byDate.funds.get(fund)?.items.get(key) ?? 0),
+        accrual: round(byAccrual.funds.get(fund)?.items.get(key) ?? 0),
+      }
+    }),
   }
 }
