@@ -73,3 +73,18 @@
   color: var(--ink-800);
   white-space: pre;
 }
+.integr__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink-800);
+  margin: 0 0 var(--space-2);
+}
+.integr__num {
+  width: 72px;
+  padding: 4px 8px;
+  border: 1px solid var(--paper-300);
+  border-radius: 8px;
+  font: inherit;
+}

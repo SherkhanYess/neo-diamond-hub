@@ -11,6 +11,7 @@
 // trigger (resolve_utm), the same rule the whole hub uses.
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { adShort } from '../_shared/inquiry.js'
+import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -355,18 +356,75 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
   return { deal, events }
 }
 
-// Двойник Wazzup: «Заявка от (…)» с тегом «WZ (…)»; настоящая сделка того же контакта создана в
-// пределах TWIN_SECONDS (номера рядом: кандидаты ищем в пределах TWIN_GAP номеров).
+// Дубли Wazzup (_shared/wazzupPair.js): «Заявка от (…)» с тегом WZ и «Сделка #ID» одного контакта,
+// созданные в пределах TWIN_SECONDS (номера рядом: соседей ищем в пределах TWIN_GAP номеров).
 const TWIN_GAP = 1000
 const TWIN_SECONDS = 120
-const isWzTwinName = (l: Lead) =>
-  /^Заявка от \(/.test(String((l as any).name ?? '')) && ((l as any)._embedded?.tags ?? []).some((t: any) => /^WZ \(/.test(String(t.name ?? '')))
 
 // ------------------------------------------------------------------ write
 async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ctx) {
   const since = cfg.since ? Date.parse(cfg.since) / 1000 : 0
   const tracked = leads.filter((l) => cfg.pipelines[String(l.pipeline_id)] && l.created_at >= since && !l.is_deleted)
   if (!tracked.length) return { processed: 0, skipped: leads.length }
+
+  // Уникальность: сделка — первое обращение клиента, если у её основного
+  // контакта нет более ранней сделки (номера сделок растут по времени создания).
+  const mainContact = (l: Lead) => {
+    const cs = l._embedded?.contacts ?? []
+    return (cs.find((c: any) => c.is_main) ?? cs[0])?.id ?? null
+  }
+  const contactIds = [...new Set(tracked.map(mainContact).filter(Boolean))] as number[]
+  const leadsOf = new Map<number, number[]>()
+  for (let i = 0; i < contactIds.length; i += 50) {
+    const r = await ctx.get('contacts', { 'filter[id]': contactIds.slice(i, i + 50), with: 'leads', limit: 250 })
+    for (const c of r?._embedded?.contacts ?? []) leadsOf.set(c.id, (c._embedded?.leads ?? []).map((x: any) => Number(x.id)))
+  }
+
+  // Дубли Wazzup (11.11–…, баг Wazzup № 2308985): на один новый WhatsApp-чат — «Заявка от (Имя)»
+  // с тегом «WZ (…)» (в ней работают) и «Сделка #ID» (к ней amoCRM привязывает код обращения и UTM;
+  // с 24.11 вебхук закрывает её как «Дубль»). Считаем одну — ушедшую дальше по воронке, поровну —
+  // «Заявку от»; вторую не считаем (is_ignored). Код и UTM «Сделки #» переходят к считаемой, если у неё
+  // своих нет. Соседей пары догружаем и пересчитываем вместе (номера в загруженный момент расходятся).
+  const info = new Map<number, Lead>(tracked.map((l) => [l.id, l]))
+  const near = (c: number | null, id: number) => (c ? (leadsOf.get(c) ?? []).filter((x) => x !== id && Math.abs(x - id) <= TWIN_GAP) : [])
+  const unknown = [...new Set(tracked.flatMap((l) => near(mainContact(l), l.id)).filter((id) => !info.has(id)))]
+  for (let i = 0; i < unknown.length; i += 50) {
+    const r = await ctx.get('leads', { 'filter[id]': unknown.slice(i, i + 50), with: 'loss_reason,contacts', limit: 250 })
+    for (const l of r?._embedded?.leads ?? []) info.set(l.id, l)
+  }
+  const rankStage = (l: Lead) => {
+    const name = cfg.status_stage?.[String(l.pipeline_id)]?.[String(l.status_id)]
+    return name ? ctx.stageByName.get(name)?.sort_order ?? 0 : 0
+  }
+  const twinIds = new Set<number>()
+  const inheritFrom = new Map<number, number>() // считаемая → не считаемая
+  for (const [, ls] of leadsOf) {
+    const mine = ls.map((id) => info.get(id)).filter(Boolean) as Lead[]
+    for (const l of mine) {
+      const pair = findPair(l, mine, TWIN_SECONDS)
+      if (!pair) continue
+      const ign = ignoredOf(pair, rankStage)
+      const kept = ign.id === pair.dup.id ? pair.keep : pair.dup
+      twinIds.add(ign.id)
+      inheritFrom.set(kept.id, ign.id)
+    }
+  }
+  // Обе сделки пары — в одном пересчёте (атрибуция переходит от одной к другой).
+  const seen = new Set(tracked.map((l) => l.id))
+  for (const [a, b] of inheritFrom) {
+    for (const id of [a, b]) {
+      const l = info.get(id)
+      if (l && !seen.has(id) && cfg.pipelines[String(l.pipeline_id)] && l.created_at >= since && !l.is_deleted) {
+        tracked.push(l)
+        seen.add(id)
+      }
+    }
+  }
+  const firstLead = new Map<number, number>()
+  for (const [c, ls] of leadsOf) {
+    const real = ls.filter((id) => !twinIds.has(id))
+    if (real.length) firstLead.set(c, Math.min(...real))
+  }
 
   const ids = tracked.map((l) => l.id)
   const evs: any[] = []
@@ -390,49 +448,6 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
     byLead.get(e.lead_id)!.push(e)
   }
 
-  // Уникальность: сделка — первое обращение клиента, если у её основного
-  // контакта нет более ранней сделки (номера сделок растут по времени создания).
-  const mainContact = (l: Lead) => {
-    const cs = l._embedded?.contacts ?? []
-    return (cs.find((c: any) => c.is_main) ?? cs[0])?.id ?? null
-  }
-  const contactIds = [...new Set(tracked.map(mainContact).filter(Boolean))] as number[]
-  const leadsOf = new Map<number, number[]>()
-  for (let i = 0; i < contactIds.length; i += 50) {
-    const r = await ctx.get('contacts', { 'filter[id]': contactIds.slice(i, i + 50), with: 'leads', limit: 250 })
-    for (const c of r?._embedded?.contacts ?? []) leadsOf.set(c.id, (c._embedded?.leads ?? []).map((x: any) => Number(x.id)))
-  }
-
-  // Двойники Wazzup (11–20.11.2026): на один новый WhatsApp-чат Wazzup создавал «Заявка от (Имя)»
-  // с тегом «WZ (…)», а amoCRM — свою сделку из того же чата (номер на 1–5 больше; к ней привязан
-  // чат, в неё пишутся код обращения и UTM). Двойник не считаем (is_ignored), первым обращением
-  // клиента остаётся настоящая сделка. Признак — время создания (номера в загруженный момент
-  // расходятся на сотни).
-  const info = new Map<number, Lead>(tracked.map((l) => [l.id, l]))
-  const near = (c: number | null, id: number) => (c ? (leadsOf.get(c) ?? []).filter((x) => x !== id && Math.abs(x - id) <= TWIN_GAP) : [])
-  const unknown = [...new Set(tracked.flatMap((l) => near(mainContact(l), l.id)).filter((id) => !info.has(id)))]
-  for (let i = 0; i < unknown.length; i += 50) {
-    const r = await ctx.get('leads', { 'filter[id]': unknown.slice(i, i + 50), limit: 250 })
-    for (const l of r?._embedded?.leads ?? []) info.set(l.id, l)
-  }
-  const twinIds = new Set<number>()
-  for (const [c, ls] of leadsOf) {
-    for (const id of ls) {
-      const l = info.get(id)
-      if (!l || !isWzTwinName(l)) continue
-      const real = ls.some((x) => {
-        const o = x !== id ? info.get(x) : undefined
-        return !!o && !isWzTwinName(o) && Math.abs(Number(o.created_at) - Number(l.created_at)) <= TWIN_SECONDS
-      })
-      if (real) twinIds.add(id)
-    }
-  }
-  const firstLead = new Map<number, number>()
-  for (const [c, ls] of leadsOf) {
-    const real = ls.filter((id) => !twinIds.has(id))
-    if (real.length) firstLead.set(c, Math.min(...real))
-  }
-
   const mapped = tracked.map((l) => {
     const m = mapLead(l, byLead.get(l.id) ?? [], cfg, ctx)
     const contact = mainContact(l)
@@ -441,6 +456,24 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
     Object.assign(m.deal, { contact_id: contact, is_unique: !twin && (first == null || first >= l.id), ...(twin ? { is_ignored: true } : {}) })
     return m
   })
+  // Код обращения / UTM / источник — от не считаемой сделки пары, если у считаемой своих нет
+  // (своё = поля amoCRM: UTM, «Источник лида», ID объявления; канал чата — только если нет ничего).
+  const F = cfg.fields
+  const ownAttr = (l: Lead) => !!(fieldText(l, F.utm_source) || fieldText(l, F.utm_medium) || fieldEnum(l, F.lead_source) || fieldText(l, F.meta_ad_id))
+  const byCrm = new Map(mapped.map((m) => [m.deal.crm_id, m]))
+  for (const [keptId, ignId] of inheritFrom) {
+    const k = byCrm.get(String(keptId))
+    const g = byCrm.get(String(ignId))
+    const kl = info.get(keptId)
+    const gl = info.get(ignId)
+    if (!k || !g || !kl || !gl || ownAttr(kl)) continue
+    // У не считаемой только канал чата (без кода) — берём, лишь если у считаемой нет и его.
+    if (!g.deal.utm_source && !g.deal.utm_medium) continue
+    if (!ownAttr(gl) && (k.deal.utm_source || k.deal.utm_medium)) continue
+    for (const f of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ad_id', 'demand_source_id', 'demand_source_fixed'] as const) {
+      ;(k.deal as any)[f] = (g.deal as any)[f]
+    }
+  }
   const { data: saved, error } = await db
     .from('deals')
     .upsert(mapped.map((m) => m.deal), { onConflict: 'crm_id' })

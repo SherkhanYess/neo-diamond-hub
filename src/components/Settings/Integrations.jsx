@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
+import { useSession } from '../../context/SessionContext'
 import './Integrations.css'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
@@ -102,6 +103,83 @@ function MetaCard() {
   )
 }
 
+// Дубли Wazzup (ТЗ 24.11.2026): вебхук amocrm-hook закрывает «Сделку #ID», если у того же
+// контакта в пределах порога появилась «Заявка от (…)» с тегом WZ. Выключатель — на случай,
+// когда Wazzup исправит баг № 2308985.
+function WazzupDedup() {
+  const { caps } = useSession()
+  const canEdit = caps.includes('settings')
+  const [cfg, setCfg] = useState(null)
+  const [log, setLog] = useState([])
+  const [err, setErr] = useState(null)
+  useEffect(() => {
+    supabase.from('wazzup_dedup').select('enabled, seconds, loss_reason_id, updated_at').eq('id', 1).maybeSingle().then(({ data }) => setCfg(data))
+    supabase
+      .from('wazzup_dedup_log')
+      .select('closed_lead_id, kept_lead_id, contact_id, gap_seconds, closed_at, error')
+      .order('closed_at', { ascending: false })
+      .limit(8)
+      .then(({ data }) => setLog(data ?? []))
+  }, [])
+  if (!cfg) return null
+  const save = async (patch) => {
+    setErr(null)
+    const next = { ...cfg, ...patch }
+    setCfg(next)
+    const { error } = await supabase.from('wazzup_dedup').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (error) {
+      setErr(error.message)
+      setCfg(cfg)
+    }
+  }
+  const lead = (id) => (
+    <a href={`https://neodiamondkz.amocrm.ru/leads/detail/${id}`} target="_blank" rel="noreferrer">
+      #{id}
+    </a>
+  )
+  return (
+    <>
+      <span className="eyebrow">Дубли Wazzup</span>
+      <p className="integr__desc">
+        Wazzup на одно обращение в WhatsApp создаёт две сделки: «Заявка от (Имя)» с тегом WZ и «Сделка #ID». Центр закрывает
+        «Сделку #» с причиной «Дубль», если обе у одного контакта и созданы не дальше порога друг от друга. Ничего не
+        склеивает и не удаляет; повторное обращение позже порога — не дубль. В отчётах пара считается одной сделкой, код
+        и UTM «Сделки #» переходят к «Заявке».
+      </p>
+      <label className="integr__row">
+        <input type="checkbox" checked={!!cfg.enabled} disabled={!canEdit} onChange={(e) => save({ enabled: e.target.checked })} />
+        <span>{cfg.enabled ? 'Закрывать дубли — включено' : 'Закрывать дубли — выключено'}</span>
+      </label>
+      <label className="integr__row">
+        <span>Порог, секунд</span>
+        <input
+          type="number"
+          min={1}
+          max={600}
+          defaultValue={cfg.seconds}
+          disabled={!canEdit}
+          className="integr__num"
+          onBlur={(e) => {
+            const v = Math.round(Number(e.target.value))
+            if (v >= 1 && v <= 600 && v !== cfg.seconds) save({ seconds: v })
+          }}
+        />
+      </label>
+      {err && <p className="integr__desc">Не сохранилось: {err}</p>}
+      {log.length > 0 && (
+        <ul>
+          {log.map((r) => (
+            <li key={r.closed_lead_id}>
+              {fmtTime(r.closed_at)} · закрыта {lead(r.closed_lead_id)}, в работе {lead(r.kept_lead_id)} · {r.gap_seconds} с
+              {r.error ? ` · ошибка: ${r.error}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 function AmoCard() {
   const [row, failing] = useIntegration('amocrm')
   return (
@@ -112,8 +190,8 @@ function AmoCard() {
       </div>
       <p className="integr__desc">
         Сделки воронок «Первичная продажа» и «Повторная продажа» с {row?.config?.since ? new Date(row.config.since).toLocaleDateString('ru-RU') : '—'},
-        этапы с датами, суммы, ответственные. Обновление каждую минуту. В amoCRM центр пишет только «Код обращения» и пустые UTM-поля / «Источник лида» —
-        по первому сообщению клиента.
+        этапы с датами, суммы, ответственные. Обновление каждую минуту. В amoCRM центр пишет «Код обращения» и пустые UTM-поля / «Источник лида» —
+        по первому сообщению клиента, и закрывает дубли Wazzup (ниже).
         Автосделки воронки «Производство» не считаются (это копии проданных сделок).
       </p>
       <div className="integr__needs">
@@ -130,6 +208,7 @@ function AmoCard() {
           <li>Лид-менеджер — кто перевёл сделку в «примерка назначена»; консультант — кто провёл встречу или закрыл продажу.</li>
           <li>Повторная продажа — воронка «Повторная продажа» (засчитывается аккаунт-менеджеру).</li>
         </ul>
+        <WazzupDedup />
       </div>
     </div>
   )

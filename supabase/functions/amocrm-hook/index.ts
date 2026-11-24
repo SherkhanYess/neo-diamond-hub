@@ -9,10 +9,16 @@
 //   5. пишет обращение в crm_inquiries — без текста сообщения.
 // Источник и конвертер дальше считает amocrm-sync по UTM (resolve_utm).
 //
+// Дубли Wazzup (ТЗ 24.11.2026, баг Wazzup № 2308985): на «сделка добавлена» — если у контакта
+// «Заявка от (…)» с тегом WZ и «Сделка #ID» созданы в пределах порога, «Сделка #» закрывается
+// как «Дубль» (_shared/wazzupPair.js). Ничего не склеивает, не удаляет, чат не отвязывает.
+// Выключатель и порог — таблица wazzup_dedup, журнал — wazzup_dedup_log.
+//
 // Auth: ?key=HOOK_KEY в адресе вебхука. Отвечаем сразу, работа — в фоне:
 // amoCRM отключает вебхуки, которые отвечают медленно.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { parseInquiry, isCodeOnly, channelOf, attributable } from '../_shared/inquiry.js'
+import { findPair, shouldClose, isWzLead, isBareLead } from '../_shared/wazzupPair.js'
 
 const FIELD = 424891
 const UTM_FIELDS: Record<string, number> = {
@@ -84,6 +90,64 @@ export function leadsWithText(form: URLSearchParams) {
   return out
 }
 
+// Новые сделки из тела вебхука (leads[add]).
+export function addedLeads(form: URLSearchParams) {
+  const out: number[] = []
+  for (const [k, v] of form) if (/^leads\[add\]\[\d+\]\[id\]$/.test(k) && Number(v)) out.push(Number(v))
+  return [...new Set(out)]
+}
+
+const DUP_REASON = 'Дубль'
+async function dupReason(call: ReturnType<typeof amo>, db: any) {
+  const r = await call('GET', 'leads/loss_reasons')
+  let id = (r?._embedded?.loss_reasons ?? []).find((x: any) => String(x.name).trim().toLowerCase() === DUP_REASON.toLowerCase())?.id
+  if (!id) {
+    const c = await call('POST', 'leads/loss_reasons', [{ name: DUP_REASON }])
+    id = c?._embedded?.loss_reasons?.[0]?.id
+  }
+  if (!id) throw new Error('не удалось найти или создать причину отказа «Дубль»')
+  await db.from('wazzup_dedup').update({ loss_reason_id: id }).eq('id', 1)
+  return id
+}
+
+async function dedupLead(call: ReturnType<typeof amo>, db: any, leadId: number) {
+  const { data: cfg } = await db.from('wazzup_dedup').select('enabled, seconds, loss_reason_id').eq('id', 1).maybeSingle()
+  if (!cfg?.enabled) return { leadId, dedup: 'off' }
+  // Вторая сделка пары появляется до порога позже первой — ждём её.
+  await sleep((Number(cfg.seconds) + 5) * 1000)
+  const lead = await call('GET', `leads/${leadId}?with=contacts,source`)
+  if (!lead || (!isWzLead(lead) && !isBareLead(lead))) return { leadId, dedup: 'not wazzup' }
+  const cs = lead._embedded?.contacts ?? []
+  const contact = (cs.find((c: any) => c.is_main) ?? cs[0])?.id
+  if (!contact) return { leadId, dedup: 'no contact' }
+  const c = await call('GET', `contacts/${contact}?with=leads`)
+  const ids = (c?._embedded?.leads ?? []).map((x: any) => Number(x.id)).filter((x: number) => x && x !== leadId).slice(-50)
+  const others = ids.length
+    ? (await call('GET', `leads?${ids.map((x: number) => `filter[id][]=${x}`).join('&')}&with=source&limit=250`))?._embedded?.leads ?? []
+    : []
+  const pair = findPair(lead, others, Number(cfg.seconds))
+  if (!pair) return { leadId, dedup: 'no pair' }
+  if (!shouldClose(pair)) return { leadId, dedup: 'pair closed already', keep: pair.keep.id, dup: pair.dup.id }
+  const at = (t: number) => new Date(Number(t) * 1000).toISOString()
+  const row = {
+    closed_lead_id: pair.dup.id,
+    kept_lead_id: pair.keep.id,
+    contact_id: contact,
+    kept_created_at: at(pair.keep.created_at),
+    closed_created_at: at(pair.dup.created_at),
+    gap_seconds: pair.gap,
+  }
+  try {
+    const reason = cfg.loss_reason_id ?? (await dupReason(call, db))
+    await call('PATCH', `leads/${pair.dup.id}`, { status_id: 143, loss_reason_id: Number(reason) })
+    await db.from('wazzup_dedup_log').upsert(row, { onConflict: 'closed_lead_id', ignoreDuplicates: true })
+  } catch (e) {
+    await db.from('wazzup_dedup_log').upsert({ ...row, error: (e as Error).message.slice(0, 500) }, { onConflict: 'closed_lead_id' })
+    throw e
+  }
+  return { leadId, dedup: 'closed', keep: pair.keep.id, dup: pair.dup.id, gap: pair.gap }
+}
+
 async function channelFor(call: ReturnType<typeof amo>, leadId: number) {
   const from = Math.floor(Date.now() / 1000) - 30 * 60
   const r = await call('GET', `events?filter[type]=incoming_chat_message&filter[created_at][from]=${from}&limit=100`)
@@ -152,10 +216,20 @@ Deno.serve(async (req) => {
   const raw = await req.text()
   const form = new URLSearchParams(raw)
   const leads = leadsWithText(form)
-  if (!leads.size) return new Response('ok')
+  const added = addedLeads(form)
+  if (!leads.size && !added.length) return new Response('ok')
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   const call = amo(Deno.env.get('AMO_DOMAIN') ?? 'neodiamondkz', Deno.env.get('AMO_TOKEN')!)
+  const dedup = Promise.all(
+    added.map(async (id) => {
+      try {
+        console.log(JSON.stringify(await dedupLead(call, db, id)))
+      } catch (e) {
+        console.error(`dedup lead ${id}: ${(e as Error).message}`)
+      }
+    }),
+  )
   const work = (async () => {
     for (const id of leads.keys()) {
       try {
@@ -171,7 +245,7 @@ Deno.serve(async (req) => {
     }
   })()
   // @ts-ignore EdgeRuntime есть в Supabase Edge Functions
-  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work)
-  else await work
+  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(Promise.all([work, dedup]))
+  else await Promise.all([work, dedup])
   return new Response('ok')
 })
