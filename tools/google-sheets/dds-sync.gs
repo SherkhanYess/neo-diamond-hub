@@ -259,10 +259,17 @@ function syncFp() {
           sh.getRange(r, F).setFormulaR1C1(cf)
           sh.getRange(r, H).setFormulaR1C1(cf)
           sh.getRange(r, col + 2).clearContent()
-        } else sh.getRange(r, H).setFormulaR1C1(`=RC[-1]*R${R.margin}C`)
+        }
       }
       for (const r of variableRows.concat([R.revenue, R.variable])) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
       for (const r of marginRows) sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
+      // Владелец с % (дивиденды, развитие, резерв): % факта = ЦЕЛЬ, сумма факта = % факта × маржа факта
+      // (порядок как в плане: сумма строится от своего столбца процента, не от плана).
+      for (const r of ownerRows) {
+        if (!sh.getRange(r, col + 2).getFormula() && typeof sh.getRange(r, col + 2).getValue() !== 'number') continue
+        sh.getRange(r, I).setFormulaR1C1('=RC[-2]')
+        sh.getRange(r, H).setFormulaR1C1(`=RC[1]*R${R.margin}C`)
+      }
       if (R.margin) sh.getRange(R.margin, I).setFormulaR1C1(`=RC[-1]/R${R.revenue}C[-1]`)
       // Остаток и прибыль — те же формулы, что в эталоне (столбец C), для плана и факта.
       for (const r of [R.rest, R.profit]) {
