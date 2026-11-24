@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { prepareRules } from './classify.js'
 import { buildEntries, explode, weeksOf, factsOf, revenueOf } from './layer.js'
 import { levelAverages, computeLevel, okladOf, versionFor, draftFrom } from './level.js'
-import { buildFp, buildSeries, ownerFunds, indicators, openOrders, cashNow } from './fp.js'
+import { fullWeeks, buildFp, buildSeries, ownerFunds, indicators, openOrders, cashNow } from './fp.js'
 import { buildDds } from './dds.js'
 import { parseSheetEtalon, etalonFor, okladsFromEtalon, withSheetSources } from './sheetEtalon.js'
 import data from './fixtures/fp-2026.json'
@@ -203,6 +203,18 @@ describe('фонды владельца и подсказки', () => {
     expect(S.months.map((p) => p.key)).toEqual(['2026-08', '2026-09', '2026-10', '2026-11'])
     expect(S.months[3].partial).toBe(true)
     expect(S.weeks.length).toBeGreaterThan(14)
+  })
+  it('недели — только полные пн–вс через границу месяца; месяц и эталон — по четвергу', () => {
+    expect(S.weeks.every((p) => (Date.parse(p.to) - Date.parse(p.from)) / 86400000 === 6 || p.partial)).toBe(true)
+    const w = S.weeks.find((p) => p.key === '2026-09-28')
+    expect(w).toMatchObject({ from: '2026-09-28', to: '2026-10-04', label: '28 сен – 4 окт', partial: false })
+    expect(S.weeks.find((p) => p.key === '2026-10-26').label).toBe('26 окт – 1 ноя')
+    expect(S.weeks.at(-1)).toMatchObject({ key: '2026-11-16', to: '2026-11-20', partial: true })
+    expect(fullWeeks('2026-10-01', '2026-10-31').map((x) => x.month)).toEqual(['2026-10', '2026-10', '2026-10', '2026-10', '2026-10'])
+    // Начисляемое помесячно на стыке: доля дней каждого месяца (3/30 сентября + 4/31 октября).
+    const e = (accDay, amount) => ({ kind: 'expense', accrualOk: true, accDay, payDay: accDay, t: {}, c: {}, parts: [{ source: 'accrual', fundKey: 'rent', amount }] })
+    const f = factsOf([e('2026-09-30', 300000), e('2026-10-31', 310000), e('2026-11-30', 999)], '2026-09-28', '2026-10-04', { prorate: true })
+    near(f.funds.get('rent').total, 300000 * 3 / 30 + 310000 * 4 / 31, 0.01)
   })
   it('с начала месяца: последняя неделя месяца = месяц; план — от выручки с 1-го числа', () => {
     const oct = S.mtd.filter((p) => p.key.startsWith('2026-10'))

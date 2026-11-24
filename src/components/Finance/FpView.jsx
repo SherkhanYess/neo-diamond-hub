@@ -39,7 +39,7 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
   const labelOf = (p, long) => {
     if (mode === 'month') return long ? `${MON[Number(p.key.slice(5, 7)) - 1]} ${p.key.slice(0, 4)}` : MON_S[Number(p.key.slice(5, 7)) - 1]
     if (mode === 'mtd') return long ? `с начала месяца: ${p.label}` : p.label.replace(/^1–/, 'по ').split(' ').slice(0, 2).join(' ')
-    return long ? `неделя ${p.label}` : p.label.split(' ')[0]
+    return long ? `неделя ${p.label}` : p.label.replace(/ [а-я]+/g, '').replace(' – ', '–') // «5–11», «28–4»
   }
   const hintList = hints[mode === 'week' ? 'week' : 'month'] ?? []
   const periodLabel = `${dm(fp.from)} — ${dm(fp.to)}${sel.partial ? ' (нарастающим итогом)' : ''}`

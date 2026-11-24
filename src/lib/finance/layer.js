@@ -127,16 +127,26 @@ const spanDays = (from, to) => Math.round((new Date(`${to}T00:00:00Z`) - new Dat
 
 /**
  * Факт расходов периода по фондам и строкам, каждая часть — по своему источнику.
- * prorate — период внутри одного месяца (неделя): начисляемое помесячно (оклады, аренда,
- * подписки, налоги) берётся долей дней, иначе вся зарплата падает в одну неделю.
+ * prorate — неделя: начисляемое помесячно (оклады, аренда, подписки, налоги) берётся долей дней
+ * периода в месяце начисления, иначе вся зарплата падает в одну неделю. Неделя на стыке месяцев
+ * берёт долю от каждого из двух месяцев.
  * @returns { funds: Map fundKey → { total, items: Map itemKey → total, ops }, unassigned: { total, ops }, refunds }
  */
 export function factsOf(entries, from, to, { prorate = false } = {}) {
   const funds = new Map()
   const unassigned = { total: 0, ops: [] }
   let refunds = 0
-  const month = monthOf(from)
-  const share = prorate ? spanDays(from, to) / daysIn(month) : 1
+  // Доля периода в месяце начисления: дней пересечения ÷ дней в месяце.
+  const shares = new Map()
+  const shareOf = (m) => {
+    if (!shares.has(m)) {
+      const a = from > `${m}-01` ? from : `${m}-01`
+      const end = `${m}-${String(daysIn(m)).padStart(2, '0')}`
+      const b = to < end ? to : end
+      shares.set(m, a > b ? 0 : spanDays(a, b) / daysIn(m))
+    }
+    return shares.get(m)
+  }
   const fund = (k) => {
     if (!funds.has(k)) funds.set(k, { total: 0, items: new Map(), ops: [] })
     return funds.get(k)
@@ -148,7 +158,8 @@ export function factsOf(entries, from, to, { prorate = false } = {}) {
       let v = 0
       if (p.source === 'accrual' && p.fundKey) {
         if (!e.accrualOk) continue
-        if (prorate ? monthOf(e.accDay) === month : inRange(e.accDay, from, to)) v = p.amount * share
+        if (prorate) v = p.amount * shareOf(monthOf(e.accDay))
+        else if (inRange(e.accDay, from, to)) v = p.amount
       } else if (!e.planned && inRange(e.payDay, from, to)) v = p.amount
       if (!v) continue
       const op = { ...e.t, part: v, by: p.source === 'accrual' && p.fundKey ? 'accrual' : 'date', person: e.c.person ?? null }
