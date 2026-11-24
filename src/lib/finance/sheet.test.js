@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { prepareRules } from './classify.js'
 import { buildDds } from './dds.js'
 import { sheetMonth, fpMonth, fpWeeks } from './sheet.js'
-import { buildEntries } from './layer.js'
+import { buildEntries, revenueOf } from './layer.js'
 import data from './fixtures/fp-2026.json'
 
 const R = prepareRules(data)
@@ -55,20 +55,15 @@ describe('факт для листа «фп планфакт мес»', () => {
   it('идущий месяц — по сегодня', () => {
     expect(fpMonth(E, '2026-11', { today: '2026-11-20', revenueCats: [] })).toMatchObject({ to: '2026-11-20', partial: true })
   })
-  it('недели: пн–вс, режутся границей месяца, в сумме = месяц; будущих нет', () => {
-    const opt = { today: '2026-11-23', revenueCats: [1469454, 1469455] }
+  it('недели: полные пн–вс через границу месяца, месяц — по четвергу; будущих нет', () => {
+    const opt = { today: '2026-11-18', revenueCats: [1469454, 1469455] }
     const w = fpWeeks(E, '2026-10', opt)
-    expect(w.map((x) => x.title)).toEqual(['01.10-04.10', '05.10-11.10', '12.10-18.10', '19.10-25.10', '26.10-31.10'])
-    expect(w.every((x) => x.month === '2026-10' && !x.partial)).toBe(true)
-    const m = fpMonth(E, '2026-10', opt)
-    expect(w.reduce((a, x) => a + x.revenue, 0)).toBeCloseTo(m.revenue, 0)
-    for (const k of ['purchases', 'taxes', 'salaries']) {
-      for (const src of ['date', 'accrual']) {
-        expect(w.reduce((a, x) => a + x.rows.find((r) => r.key === k)[src], 0), `${k} ${src}`).toBeCloseTo(m.rows.find((r) => r.key === k)[src], 0)
-      }
-    }
-    const nov = fpWeeks(E, '2026-11', { today: '2026-11-18', revenueCats: [] })
-    expect(nov.map((x) => x.title)).toEqual(['01.11', '02.11-08.11', '09.11-15.11', '16.11-22.11'])
-    expect(nov.at(-1)).toMatchObject({ to: '2026-11-18', partial: true })
+    expect(w.map((x) => x.title)).toEqual(['28.09-04.10', '05.10-11.10', '12.10-18.10', '19.10-25.10', '26.10-01.11', '02.11-08.11', '09.11-15.11', '16.11-22.11'])
+    expect(w.map((x) => x.month)).toEqual(['2026-10', '2026-10', '2026-10', '2026-10', '2026-10', '2026-11', '2026-11', '2026-11'])
+    expect(w[0]).toMatchObject({ from: '2026-09-28', to: '2026-10-04', partial: false })
+    expect(w.at(-1)).toMatchObject({ from: '2026-11-16', to: '2026-11-18', partial: true })
+    // Недели подряд без дыр: сумма = тот же отрезок целиком.
+    const whole = revenueOf(E, '2026-09-28', '2026-11-18', opt.revenueCats).sum
+    expect(w.reduce((a, x) => a + x.revenue, 0)).toBeCloseTo(whole, 0)
   })
 })

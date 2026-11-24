@@ -6,7 +6,7 @@
 // Нет такой строки — скрипт таблицы вставит её в конец статей фонда (fund — начало названия фонда),
 // чтобы сумма фонда в листе сходилась с хабом.
 
-import { factsOf, revenueOf, monthEnd, weeksOf } from './layer.js'
+import { factsOf, revenueOf, monthEnd } from './layer.js'
 
 /** Строка фонда в листе (начало названия). */
 export const SHEET_FUNDS = {
@@ -211,16 +211,23 @@ export function fpMonth(entries, month, { today, revenueCats }) {
 }
 
 /**
- * Недели для листа «фп план/факт неделя»: как во вкладке «Финансы» хаба — пн–вс, на границе месяца
- * неделя режется (сумма недель = месяц, ЦЕЛЬ % — месяца недели). Будущие недели не отдаются.
- * Заголовок блока — «05.10-11.10».
+ * Недели для листа «фп план/факт неделя» (владелец 24.11.2026: «неделя обязательно полная — 7 дней,
+ * все недели ровно»): пн–вс подряд, через границу месяца не режутся. Первая — неделя с 1-м числом
+ * fromMonth. Неделя относится к месяцу своего четверга (там большая часть её дней) — по нему ЦЕЛЬ %.
+ * Будущие недели не отдаются; идущая — по сегодня. Заголовок блока — «28.09-04.10».
  */
-export function fpWeeks(entries, month, { today, revenueCats }) {
+export function fpWeeks(entries, fromMonth, { today, revenueCats }) {
   const t = String(today).slice(0, 10)
+  const day = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
   const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`
-  return weeksOf(month)
-    .filter((w) => w.from <= t)
-    .map((w) => fpPeriod(entries, { month, title: w.from === w.to ? dm(w.from) : `${dm(w.from)}-${dm(w.to)}`, from: w.from, to: w.to }, { today, revenueCats }))
+  const first = `${fromMonth}-01`
+  let mon = day(first, -((new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7))
+  const out = []
+  for (; mon <= t; mon = day(mon, 7)) {
+    const sun = day(mon, 6)
+    out.push(fpPeriod(entries, { month: day(mon, 3).slice(0, 7), title: `${dm(mon)}-${dm(sun)}`, from: mon, to: sun }, { today, revenueCats }))
+  }
+  return out
 }
 
 function fpPeriod(entries, { month, title, from, to: end }, { today, revenueCats }) {

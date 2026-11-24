@@ -1,6 +1,6 @@
 // Edge Function: ДДС по фондам для листа «Движение денег» Google-таблицы владельца,
 // а с ?kind=fp — факт расходов для листа «фп планфакт мес» (план там — проценты эталона листа);
-// с ?kind=fp&grain=week — то же по неделям (лист «фп план/факт неделя»), ЦЕЛЬ % — месяца недели.
+// с ?kind=fp&grain=week — то же по полным неделям пн–вс (лист «фп план/факт неделя»), ЦЕЛЬ % — месяца четверга.
 // Только чтение. Забирает скрипт таблицы (Apps Script, раз в час): GET ?key=…&from=YYYY-MM[&kind=fp].
 // Ключ — секрет DDS_SHEET_KEY; отдаёт только ДДС (то же, что видно в листе).
 // Разнесение — тем же движком, что вкладка «Финансы» (src/lib/finance, деплоится в _shared/finance).
@@ -113,8 +113,10 @@ Deno.serve(async (req) => {
       const entries = buildEntries(txs, R, { okladFor: (p: any, m: string) => okladFor(m)?.get(R.itemById.get(p.item_id)?.key) })
       const opt = { today: now.toISOString().slice(0, 10), revenueCats }
       const out = url.searchParams.get('grain') === 'week'
-        ? list.flatMap((month) => fpWeeks(entries, month, opt))
+        ? fpWeeks(entries, from, opt)
         : list.map((month) => fpMonth(entries, month, opt))
+      // Неделя относится к месяцу своего четверга — он может быть уже следующим месяцем.
+      for (const m of new Set(out.map((x: any) => x.month))) if (!list.includes(m)) list.push(m)
       if (!et) return json({ ok: true, generated: new Date().toISOString(), adesk: integ.data?.last_ok_at ?? null, months: out })
       // ЦЕЛЬ % месяца фиксируется, когда месяц впервые попадает в выгрузку.
       const missing = list.filter((m) => !et.months[m])

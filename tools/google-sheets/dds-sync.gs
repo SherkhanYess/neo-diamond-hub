@@ -187,7 +187,7 @@ const FP_OWNER = ['фонд дивидендов', 'фонд благотвор�
 function syncFp() {
   fpSync('month')
 }
-/** Лист «фп план/факт неделя»: те же правила, блок — неделя (пн–вс, на границе месяца режется). */
+/** Лист «фп план/факт неделя»: те же правила, блок — полная неделя пн–вс (ЦЕЛЬ — месяц её четверга). */
 function syncFpWeek() {
   fpSync('week')
 }
@@ -348,6 +348,8 @@ function fpSync(grain, all) {
       sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · ${grain === 'week' ? 'неделя' : 'месяц'} идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
       col += FP_W
     }
+    // Лишние блоки недель справа (после смены разбиения) — убрать.
+    while (grain === 'week' && col <= sh.getLastColumn() && /^\d\d\.\d\d(-\d\d\.\d\d)?$/.test(String(sh.getRange(1, col).getValue()).trim())) sh.deleteColumns(col, FP_W)
     // Формат: суммы — тенге, доли — проценты (эталон C/D и каждый блок: План · ЦЕЛЬ · Факт · %).
     const MONEY = '#,##0" ₸"'
     const PCT = '0.00%'
