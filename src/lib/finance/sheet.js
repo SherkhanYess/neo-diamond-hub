@@ -6,7 +6,7 @@
 // Нет такой строки — скрипт таблицы вставит её в конец статей фонда (fund — начало названия фонда),
 // чтобы сумма фонда в листе сходилась с хабом.
 
-import { factsOf, revenueOf, monthEnd } from './layer.js'
+import { factsOf, revenueOf, monthEnd, weeksOf } from './layer.js'
 
 /** Строка фонда в листе (начало названия). */
 export const SHEET_FUNDS = {
@@ -207,15 +207,32 @@ const withSource = (entries, source) => entries.map((e) => (e.parts.length ? { .
  * @returns { month, title, to, partial, revenue, rows: [{ key, match, date, accrual }], items: [{ key, match, fund, date, accrual }] }
  */
 export function fpMonth(entries, month, { today, revenueCats }) {
-  const end = monthEnd(month)
+  return fpPeriod(entries, { month, title: MONTHS[Number(month.slice(5, 7)) - 1], from: `${month}-01`, to: monthEnd(month) }, { today, revenueCats })
+}
+
+/**
+ * Недели для листа «фп план/факт неделя»: как во вкладке «Финансы» хаба — пн–вс, на границе месяца
+ * неделя режется (сумма недель = месяц, ЦЕЛЬ % — месяца недели). Будущие недели не отдаются.
+ * Заголовок блока — «05.10-11.10».
+ */
+export function fpWeeks(entries, month, { today, revenueCats }) {
+  const t = String(today).slice(0, 10)
+  const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`
+  return weeksOf(month)
+    .filter((w) => w.from <= t)
+    .map((w) => fpPeriod(entries, { month, title: w.from === w.to ? dm(w.from) : `${dm(w.from)}-${dm(w.to)}`, from: w.from, to: w.to }, { today, revenueCats }))
+}
+
+function fpPeriod(entries, { month, title, from, to: end }, { today, revenueCats }) {
   const to = String(today).slice(0, 10) < end ? String(today).slice(0, 10) : end
-  const byDate = factsOf(withSource(entries, 'date'), `${month}-01`, to)
-  const byAccrual = factsOf(withSource(entries, 'accrual'), `${month}-01`, to)
-  const rev = revenueOf(entries, `${month}-01`, to, revenueCats)
+  const byDate = factsOf(withSource(entries, 'date'), from, to)
+  const byAccrual = factsOf(withSource(entries, 'accrual'), from, to)
+  const rev = revenueOf(entries, from, to, revenueCats)
   const round = (v) => Math.round(v * 100) / 100
   return {
     month,
-    title: MONTHS[Number(month.slice(5, 7)) - 1],
+    title,
+    from,
     to,
     partial: to !== end,
     revenue: round(rev.sum),

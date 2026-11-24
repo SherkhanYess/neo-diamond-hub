@@ -54,6 +54,7 @@ function syncDds() {
     lock.releaseLock()
   }
   syncFp() // лист «фп планфакт мес» — тем же запуском
+  syncFpWeek() // и «фп план/факт неделя»
 }
 
 function fmt(v) {
@@ -184,13 +185,27 @@ const FP_DEV = ['Отклонения сумма', 'Отклонения про�
 const FP_OWNER = ['фонд дивидендов', 'фонд благотворительности', 'фонд развития', 'резервный фонд']
 
 function syncFp() {
+  fpSync('month')
+}
+/** Лист «фп план/факт неделя»: те же правила, блок — неделя (пн–вс, на границе месяца режется). */
+function syncFpWeek() {
+  fpSync('week')
+}
+/** Все недели заново (после смены формул). Обычный запуск старше FP_WEEK_KEEP_DAYS недели не трогает. */
+function syncFpWeekAll() {
+  fpSync('week', true)
+}
+const FP_WEEK_KEEP_DAYS = 21
+
+function fpSync(grain, all) {
   const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
-  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${FP_FIRST_MONTH}&kind=fp`, { muteHttpExceptions: true })
+  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${FP_FIRST_MONTH}&kind=fp${grain === 'week' ? '&grain=week' : ''}`, { muteHttpExceptions: true })
   const body = JSON.parse(res.getContentText())
   if (!body.ok) throw new Error(`Хаб ответил: ${body.error || res.getResponseCode()}`)
   const ss = SpreadsheetApp.getActive()
-  const sh = ss.getSheets().find((s) => norm(s.getName()).indexOf(FP_SHEET_PREFIX) === 0)
-  if (!sh) throw new Error('Нет листа «фп планфакт мес»')
+  const isWeek = (n) => n.indexOf('недел') >= 0
+  const sh = ss.getSheets().find((s) => norm(s.getName()).indexOf(FP_SHEET_PREFIX) === 0 && isWeek(norm(s.getName())) === (grain === 'week'))
+  if (!sh) throw new Error(grain === 'week' ? 'Нет листа «фп план/факт неделя»' : 'Нет листа «фп планфакт мес»')
   const lock = LockService.getDocumentLock()
   lock.waitLock(30000)
   try {
@@ -210,7 +225,7 @@ function syncFp() {
     const variableRows = ['фонд налогов', 'фонд зп процент', 'фонд сдельной', 'фонд закупок', 'фонд транспортных'].map(rowOf).filter(Boolean)
     const ownerRows = FP_OWNER.map(rowOf).filter(Boolean)
     const marginRows = labels.map((l, i) => i + 1).filter((r) => r > R.margin && r < R.rest && /^фонд |^резервный фонд/.test(labels[r - 1]))
-    fpWiden(sh, last)
+    if (grain === 'month') fpWiden(sh, last)
     let col = FP_FIRST_COL
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
     const goodRows = [R.revenue, R.margin, R.rest, R.profit].concat(ownerRows).filter(Boolean)
@@ -236,7 +251,13 @@ function syncFp() {
     const withOwner = (r) => ownerRows.some((o) => new RegExp(`[A-Z]+\\$?${o}(?!\\d)`).test(cA[r - 1][0]))
     const devRows = costRows.concat(aggRows.filter((r) => !withOwner(r)), subRows.map((x) => x[0]), goodRows)
     const noDev = aggRows.filter(withOwner)
+    const keep = Utilities.formatDate(new Date(Date.now() - FP_WEEK_KEEP_DAYS * 86400000), 'Asia/Almaty', 'yyyy-MM-dd')
     for (const m of body.months) {
+      // Недели старше 3 недель уже собраны — не переписываем (иначе запуск не уложится в 6 минут).
+      if (grain === 'week' && !all && m.to < keep && norm(sh.getRange(1, col).getValue()) === norm(m.title)) {
+        col += FP_W
+        continue
+      }
       fpBlock(sh, col, m, R, last)
       // ЦЕЛЬ % месяца — снимок эталона хаба на начало месяца (только ячейки-числа, формулы не трогаем).
       for (const g of (body.etalon && body.etalon.months[m.month]) || []) {
@@ -324,7 +345,7 @@ function syncFp() {
         sh.getRange(r, col + 6).setFormulaR1C1(`=RC[-1]/R${b}C[-5]`)
       }
       for (const r of noDev) sh.getRange(r, col + 5, 1, 2).clearContent()
-      sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · месяц идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
+      sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · ${grain === 'week' ? 'неделя' : 'месяц'} идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
       col += FP_W
     }
     // Формат: суммы — тенге, доли — проценты (эталон C/D и каждый блок: План · ЦЕЛЬ · Факт · %).
