@@ -25,7 +25,7 @@ function safeEqual(a: string, b: string) {
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase()
 const iso = (unix: number) => new Date(unix * 1000).toISOString()
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const EVENT_TYPES = ['lead_status_changed', 'entity_responsible_changed', 'incoming_chat_message']
+const EVENT_TYPES = ['lead_status_changed', 'entity_responsible_changed', 'incoming_chat_message', 'outgoing_chat_message']
 
 type Cfg = Record<string, any>
 type Lead = Record<string, any>
@@ -113,8 +113,28 @@ async function firstChatOnly(db: SupabaseClient, rows: any[]) {
   return [...rows.filter((r) => r.type !== 'incoming_chat_message'), ...keep]
 }
 
+// Все сообщения чатов (входящие и исходящие) — в crm_chat_events: время и канал, без текста.
+// По ним «Аналитика дохода» считает диалоги (crm_lead_dialogs).
+async function storeChats(db: SupabaseClient, events: any[]) {
+  const rows = events
+    .filter((e) => e.entity_type === 'lead' && (e.type === 'incoming_chat_message' || e.type === 'outgoing_chat_message'))
+    .map((e) => ({
+      id: String(e.id),
+      lead_id: e.entity_id,
+      at: iso(e.created_at),
+      dir: e.type === 'incoming_chat_message' ? 'in' : 'out',
+      origin: e.value_after?.[0]?.message?.origin ?? null,
+    }))
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await db.from('crm_chat_events').upsert(rows.slice(i, i + 500), { onConflict: 'id' })
+    if (error) throw new Error(`chats: ${error.message}`)
+  }
+}
+
 async function storeEvents(db: SupabaseClient, events: any[]) {
-  const rows = await firstChatOnly(db, events.filter((e) => e.entity_type === 'lead').map(eventRow))
+  await storeChats(db, events)
+  const lead = events.filter((e) => e.entity_type === 'lead' && e.type !== 'outgoing_chat_message')
+  const rows = await firstChatOnly(db, lead.map(eventRow))
   for (let i = 0; i < rows.length; i += 500) {
     const { error } = await db.from('crm_lead_events').upsert(rows.slice(i, i + 500), { onConflict: 'id' })
     if (error) throw new Error(`events: ${error.message}`)

@@ -1,0 +1,163 @@
+// Лист «Аналитика дохода» (Google-таблица владельца, 25.11.2026): воронка новых и постоянных
+// клиентов по дням месяца + итог месяца. Считает хаб, лист только показывает.
+//
+// Новые клиенты — первичная продажа (не повторная), без двойников; заявки и этапы — только первое
+// обращение клиента (is_unique), как в отчётах хаба. Постоянные — повторная продажа.
+// Даты — по Алматы. Этапы — по дню, когда сделка их прошла; продажи — по дню продажи.
+// Состоявшийся диалог — клиент ответил после нашего сообщения (crm_lead_dialogs.reply_at);
+// исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
+// Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
+// база постоянных клиентов, факт оплат, маржа, производство.
+
+const day = (ts) => (ts ? new Date(Date.parse(ts) + 5 * 3600000).toISOString().slice(0, 10) : null)
+const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ', 'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ']
+
+export function monthDays(month) {
+  const [y, m] = month.split('-').map(Number)
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+}
+
+/**
+ * @param month 'YYYY-MM'; today 'YYYY-MM-DD' (дни после него — пустые)
+ * @param deals [{ id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id }]
+ * @param events [{ deal_id, stage_id, entered_at }]; stages { qual, set, held }
+ * @param spend [{ day, amount, demand_source_id, converter_id, ad_id }] — кабинет (ad_id) и ручные записи
+ * @param dialogs [{ lead_id, first_in, first_out, reply_at }]
+ * @param groups { instagram, gis, none } — id источников; { site: [id], wa: [id], profile: [id] } — конвертеры Instagram
+ * @returns { month, title, days, rows: [{ section, parent, match, kind, total, byDay }] }
+ */
+export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups }) {
+  const days = monthDays(month)
+  const live = new Set(days.filter((d) => d <= today))
+  const inMonth = (d) => d && d.slice(0, 7) === month && live.has(d)
+  const counter = () => new Map()
+  const add = (m, d, v = 1) => {
+    if (inMonth(d)) m.set(d, (m.get(d) || 0) + v)
+  }
+  const ok = deals.filter((d) => !d.is_ignored)
+  const isNew = (d) => !d.is_repeat && d.is_unique !== false
+  const byId = new Map(ok.map((d) => [d.id, d]))
+  const dialogOf = new Map(dialogs.map((x) => [String(x.lead_id), x]))
+  const conv = (d, ids) => ids.includes(d.converter_id)
+
+  // Бюджет
+  const budget = counter()
+  const budgetIg = counter()
+  const budgetSite = counter()
+  const budgetWa = counter()
+  const budgetProfile = counter()
+  const ads = new Map() // день → Set(ad)
+  for (const s of spend) {
+    const v = Number(s.amount) || 0
+    if (!v) continue
+    add(budget, s.day, v)
+    if (s.demand_source_id === groups.instagram) add(budgetIg, s.day, v)
+    if (groups.site.includes(s.converter_id)) add(budgetSite, s.day, v)
+    if (groups.wa.includes(s.converter_id)) add(budgetWa, s.day, v)
+    if (groups.profile.includes(s.converter_id)) add(budgetProfile, s.day, v)
+    if (s.ad_id && inMonth(s.day)) {
+      if (!ads.has(s.day)) ads.set(s.day, new Set())
+      ads.get(s.day).add(s.ad_id)
+    }
+  }
+  const adsCount = new Map([...ads].map(([d, set]) => [d, set.size]))
+
+  // Заявки новых клиентов
+  const leads = counter()
+  const leadsIg = counter()
+  const leadsSite = counter()
+  const leadsWa = counter()
+  const leadsProfile = counter()
+  const leadsGis = counter()
+  const leadsNone = counter()
+  for (const d of ok.filter(isNew)) {
+    const at = day(d.created_at)
+    add(leads, at)
+    if (d.demand_source_id === groups.instagram) add(leadsIg, at)
+    if (conv(d, groups.site)) add(leadsSite, at)
+    if (conv(d, groups.wa)) add(leadsWa, at)
+    if (conv(d, groups.profile)) add(leadsProfile, at)
+    if (d.demand_source_id === groups.gis) add(leadsGis, at)
+    if (d.demand_source_id === groups.none) add(leadsNone, at)
+  }
+
+  // Этапы, продажи, диалоги
+  const funnel = () => ({ dialogs: counter(), out: counter(), qual: counter(), set: counter(), held: counter(), sales: counter(), revenue: counter() })
+  const N = funnel()
+  const P = funnel()
+  for (const e of events) {
+    const d = byId.get(e.deal_id)
+    if (!d) continue
+    const F = d.is_repeat ? P : isNew(d) ? N : null
+    if (!F) continue
+    const at = day(e.entered_at)
+    if (e.stage_id === stages.qual) add(F.qual, at)
+    if (e.stage_id === stages.set) add(F.set, at)
+    if (e.stage_id === stages.held) add(F.held, at)
+  }
+  for (const d of ok) {
+    const F = d.is_repeat ? P : N
+    if (d.sale_at) {
+      add(F.sales, day(d.sale_at))
+      add(F.revenue, day(d.sale_at), Number(d.revenue) || 0)
+    }
+    if (!d.is_repeat && !isNew(d)) continue
+    const g = dialogOf.get(String(d.crm_id))
+    if (!g) continue
+    add(F.dialogs, day(g.reply_at))
+    if (d.is_repeat && g.first_out && (!g.first_in || g.first_out <= g.first_in)) add(F.out, day(g.first_out))
+  }
+
+  const sum = (m) => [...m.values()].reduce((a, v) => a + v, 0)
+  const rows = []
+  const row = (section, parent, match, kind, m, total = sum(m)) => {
+    const byDay = {}
+    for (const d of days) byDay[d] = live.has(d) ? m.get(d) || 0 : null
+    rows.push({ section, parent, match, kind, total, byDay })
+  }
+  // Отношение двух рядов (конверсия, средний чек, стоимость заявки): по дню и по месяцу.
+  const ratio = (section, parent, match, kind, a, b) => {
+    const byDay = {}
+    for (const d of days) byDay[d] = live.has(d) && b.get(d) ? (a.get(d) || 0) / b.get(d) : null
+    rows.push({ section, parent, match, kind, total: sum(b) ? sum(a) / sum(b) : null, byDay })
+  }
+  const NEW = 'новые клиенты'
+  const OLD = 'постоянные клиенты'
+  row(NEW, null, 'кол-во бюджета', 'money', budget)
+  row(NEW, 'кол-во бюджета', 'Инстаграм', 'money', budgetIg)
+  row(NEW, 'кол-во бюджета', 'Таргет сайт', 'money', budgetSite)
+  row(NEW, 'кол-во бюджета', 'Таргет вотсап', 'money', budgetWa)
+  row(NEW, 'кол-во бюджета', 'Таргет на профиль', 'money', budgetProfile)
+  // За месяц — разные объявления с расходом (не сумма по дням).
+  row(NEW, null, 'кол-во рекламных объявлений', 'count', adsCount, new Set([...ads.values()].flatMap((x) => [...x])).size)
+  ratio(NEW, null, 'стоимость заявки', 'money', budgetIg, leadsIg)
+  row(NEW, null, 'кол-во заявок', 'count', leads)
+  row(NEW, 'кол-во заявок', 'Инстаграм', 'count', leadsIg)
+  row(NEW, 'кол-во заявок', 'Таргет сайт', 'count', leadsSite)
+  row(NEW, 'кол-во заявок', 'Таргет вотсап', 'count', leadsWa)
+  row(NEW, 'кол-во заявок', 'Таргет на профиль', 'count', leadsProfile)
+  row(NEW, 'кол-во заявок', '2гис', 'count', leadsGis)
+  row(NEW, 'кол-во заявок', 'Без источника', 'count', leadsNone)
+  row(NEW, null, 'кол-во состоявшихся диалогов', 'count', N.dialogs)
+  ratio(NEW, null, 'конверсия из диалога в квал.лид', 'pct', N.qual, N.dialogs)
+  row(NEW, null, 'кол-во квалифицированных лидов', 'count', N.qual)
+  ratio(NEW, null, 'конверсия из квал.лидов в назначенные примерки', 'pct', N.set, N.qual)
+  row(NEW, null, 'кол-во назначенных примерок', 'count', N.set)
+  ratio(NEW, null, 'конверсия из назначенных в состоявшиеся примерки', 'pct', N.held, N.set)
+  row(NEW, null, 'кол-во состоявшихся примерок', 'count', N.held)
+  ratio(NEW, null, 'конверсия из состоявшихся примерок в продажу', 'pct', N.sales, N.held)
+  row(NEW, null, 'кол-во продаж - новые клиенты', 'count', N.sales)
+  ratio(NEW, null, 'средний чек', 'money', N.revenue, N.sales)
+  row(NEW, null, 'сумма продаж', 'money', N.revenue)
+  row(OLD, null, 'кол-во исходящих диалогов', 'count', P.out)
+  ratio(OLD, null, 'конверсия из исходящего в состоявшийся диалог', 'pct', P.dialogs, P.out)
+  row(OLD, null, 'кол-во состоявшихся диалогов', 'count', P.dialogs)
+  ratio(OLD, null, 'конверсия из диалога в квал.лид', 'pct', P.qual, P.dialogs)
+  row(OLD, null, 'кол-во квалифицированных лидов', 'count', P.qual)
+  ratio(OLD, null, 'конверсия из квал.лида в продажу', 'pct', P.sales, P.qual)
+  row(OLD, null, 'кол-во продаж - постоянные клиенты', 'count', P.sales)
+  ratio(OLD, null, 'средний чек', 'money', P.revenue, P.sales)
+  row(OLD, null, 'сумма продаж', 'money', P.revenue)
+  return { month, title: MONTHS[Number(month.slice(5, 7)) - 1], days, rows }
+}

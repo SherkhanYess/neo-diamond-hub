@@ -55,6 +55,7 @@ function syncDds() {
   }
   syncFp() // лист «фп планфакт мес» — тем же запуском
   syncFpWeek() // и «фп план/факт неделя»
+  syncAnalytics() // и «Аналитика дохода»
 }
 
 function fmt(v) {
@@ -444,4 +445,112 @@ function fpWiden(sh, last) {
     sh.insertColumnsAfter(s + 4, 2)
     sh.getRange(1, s + 5, 1, 2).setValues([FP_DEV])
   }
+}
+
+// ================================================================== лист «Аналитика дохода»
+// Воронка новых и постоянных клиентов по дням (владелец 25.11.2026). Считает хаб
+// (dds-sheet?kind=analytics, src/lib/analytics/daily.js), здесь — только запись.
+// Блок месяца: столбец месяца (итог) + столбцы дней «1.11»…; нет блока — создаётся по образцу первого.
+// Строка ищется по началу названия в A внутри своего раздела («НОВЫЕ КЛИЕНТЫ», «ПОСТОЯННЫЕ КЛИЕНТЫ»),
+// строки-источники — под своим заголовком («кол-во бюджета», «кол-во заявок»). Пишет только то, что
+// отдал хаб; ручные строки (ТикТок эфиры, 2ГИС-бюджет, база, факт оплат, производство…) не трогает.
+// Формулы не трогает, кроме итога «кол-во продаж» = продажи новых + постоянных.
+const AN_SHEET = 'аналитика дохода'
+const AN_FROM = '2026-11'
+const AN_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+
+function syncAnalytics() {
+  const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
+  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${AN_FROM}&kind=analytics`, { muteHttpExceptions: true })
+  const body = JSON.parse(res.getContentText())
+  if (!body.ok) throw new Error(`Хаб ответил: ${body.error || res.getResponseCode()}`)
+  const sh = SpreadsheetApp.getActive().getSheets().find((s) => norm(s.getName()) === AN_SHEET)
+  if (!sh) throw new Error('Нет листа «Аналитика дохода»')
+  const lock = LockService.getDocumentLock()
+  lock.waitLock(30000)
+  try {
+    const last = lastRowOf(sh)
+    const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
+    const sectionAt = (name) => labels.findIndex((l) => l.indexOf(name) === 0) + 1
+    const SECTIONS = ['итого', 'новые клиенты', 'постоянные клиенты', 'производство', 'оффлайн точка', 'онлайн точка']
+    const starts = SECTIONS.map(sectionAt).filter(Boolean).sort((a, b) => a - b)
+    const sectionEnd = (s) => (starts.find((x) => x > s) || last + 1) - 1
+    const find = (from, to, prefix) => {
+      for (let r = from; r <= to; r++) if (labels[r - 1].indexOf(norm(prefix)) === 0) return r
+      return 0
+    }
+    const rowOf = (x) => {
+      const s = sectionAt(x.section)
+      if (!s) return 0
+      const end = sectionEnd(s)
+      if (!x.parent) return find(s + 1, end, x.match)
+      const p = find(s + 1, end, x.parent)
+      return p ? find(p + 1, Math.min(end, p + 12), x.match) : 0
+    }
+    const FMT = { money: '#,##0', count: '0', pct: '0%' }
+    const missing = []
+    for (const m of body.months) {
+      const b = anBlock(sh, m)
+      const width = 1 + m.days.length
+      const formulas = sh.getRange(1, b.col, last, width).getFormulas()
+      for (const x of m.rows) {
+        const r = rowOf(x)
+        if (!r) {
+          missing.push(`${x.section} / ${x.parent ? x.parent + ' / ' : ''}${x.match}`)
+          continue
+        }
+        const line = [x.total == null ? '' : x.total].concat(m.days.map((d) => (x.byDay[d] == null ? '' : x.byDay[d])))
+        const f = formulas[r - 1]
+        const out = line.map((v, i) => (f[i] ? f[i] : v))
+        const rg = sh.getRange(r, b.col, 1, width)
+        rg.setValues([out])
+        rg.setNumberFormat(FMT[x.kind] || '0')
+      }
+      // ИТОГО «кол-во продаж» = продажи новых + постоянных (формула листа ссылалась не на ту строку).
+      const total = find(sectionAt('итого') + 1, sectionEnd(sectionAt('итого')), 'кол-во продаж')
+      const a = rowOf({ section: 'новые клиенты', match: 'кол-во продаж - новые' })
+      const c = rowOf({ section: 'постоянные клиенты', match: 'кол-во продаж - постоянные' })
+      if (total && a && c) sh.getRange(total, b.col, 1, width).setFormulaR1C1(`=R${a}C+R${c}C`)
+    }
+    const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
+    sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
+    sh.getRange(1, 1).setNote(missing.length ? `Нет строки в листе:\n${missing.join('\n')}` : '')
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+/** Блок месяца { col } — столбец итога месяца, дальше дни. Нет — создаётся по образцу первого блока. */
+function anBlock(sh, m) {
+  const lastCol = sh.getLastColumn()
+  const head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map((x) => norm(x))
+  const isMonth = (x) => /^(январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь)$/.test(x)
+  const n = m.days.length
+  const dayLabel = (d) => `${Number(d.slice(8, 10))}.${d.slice(5, 7)}`
+  let col = head.indexOf(norm(m.title)) + 1
+  const ready = col && head[col] === norm(dayLabel(m.days[0])) && head[col + n - 1] === norm(dayLabel(m.days[n - 1]))
+  if (!ready) {
+    const first = head.findIndex(isMonth) + 1 // образец — первый блок месяца
+    if (!first || first === col) throw new Error(`Нет образца блока месяца для «${m.title}»`)
+    if (!col) {
+      col = lastCol + 1
+    }
+    // Столбцы под дни: справа от столбца месяца, не налезая на следующий блок.
+    const nextMonth = head.findIndex((x, i) => i + 1 > col && isMonth(x)) + 1
+    const free = (nextMonth || sh.getMaxColumns() + 1) - col - 1
+    if (nextMonth && free < n) sh.insertColumnsAfter(col, n - free)
+    else if (!nextMonth && sh.getMaxColumns() < col + n) sh.insertColumnsAfter(sh.getMaxColumns(), col + n - sh.getMaxColumns())
+    const last = lastRowOf(sh)
+    sh.getRange(1, first, last, 1).copyTo(sh.getRange(1, col, last, 1))
+    for (let i = 1; i <= n; i++) sh.getRange(1, first + 1, last, 1).copyTo(sh.getRange(1, col + i, last, 1))
+    // Ручные числа образца не переносим — только оформление и формулы.
+    const rg = sh.getRange(3, col, last - 2, n + 1)
+    const f = rg.getFormulas()
+    rg.setValues(f.map((line) => line.map((x) => x || '')))
+    sh.getRange(1, col).setValue(m.title)
+    sh.getRange(1, col + 1, 1, n).setNumberFormat('@').setValues([m.days.map(dayLabel)])
+  }
+  // Дни недели — по настоящему календарю.
+  sh.getRange(2, col + 1, 1, n).setValues([m.days.map((d) => AN_WD[new Date(`${d}T00:00:00Z`).getUTCDay()])])
+  return { col }
 }

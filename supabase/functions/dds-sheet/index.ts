@@ -1,5 +1,6 @@
 // Edge Function: ДДС по фондам для листа «Движение денег» Google-таблицы владельца,
 // а с ?kind=fp — факт расходов для листа «фп планфакт мес» (план там — проценты эталона листа);
+// с ?kind=analytics — лист «Аналитика дохода» (воронка по дням, src/lib/analytics/daily.js);
 // с ?kind=fp&grain=week — то же по полным неделям пн–вс (лист «фп план/факт неделя»), ЦЕЛЬ % — месяца четверга.
 // Только чтение. Забирает скрипт таблицы (Apps Script, раз в час): GET ?key=…&from=YYYY-MM[&kind=fp].
 // Ключ — секрет DDS_SHEET_KEY; отдаёт только ДДС (то же, что видно в листе).
@@ -12,6 +13,7 @@ import { sheetMonth, fpMonth, fpWeeks } from '../_shared/finance/sheet.js'
 import { buildEntries } from '../_shared/finance/layer.js'
 import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
+import { buildDaily } from '../_shared/analytics/daily.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
@@ -61,6 +63,68 @@ function months(from: string, to: string) {
   return out
 }
 
+const ND = '20000000-0000-0000-0000-000000000001'
+const shift = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3600000).toISOString()
+
+/** «Аналитика дохода»: месяцы с from по текущий, по дням (Алматы). */
+async function analytics(db: any, from: string) {
+  const now = new Date(Date.now() + 5 * 3600000)
+  const today = now.toISOString().slice(0, 10)
+  const [sources, converters, stagesAll] = await Promise.all([
+    all(db, 'demand_sources', 'id, name, brand_id', (q) => q.eq('brand_id', ND)),
+    all(db, 'converters', 'id, name, demand_source_id, brand_id', (q) => q.eq('brand_id', ND)),
+    all(db, 'funnel_stages', 'id, name, is_qualification, sort_order'),
+  ])
+  const src = (n: string) => sources.find((s: any) => s.name === n)?.id ?? null
+  const ig = src('Instagram')
+  const convIds = (names: string[]) => converters.filter((c: any) => c.demand_source_id === ig && names.includes(c.name)).map((c: any) => c.id)
+  const groups = {
+    instagram: ig,
+    gis: src('2ГИС'),
+    none: src('Без источника'),
+    site: convIds(['Сайт-каталог', 'Гайд-каталог']),
+    wa: convIds(['Реклама → WhatsApp']),
+    profile: convIds(['Профиль (bio, сторис)']),
+  }
+  const stages = {
+    qual: stagesAll.find((s: any) => s.is_qualification)?.id,
+    set: stagesAll.find((s: any) => /назнач/i.test(s.name))?.id,
+    held: stagesAll.find((s: any) => /состоял/i.test(s.name))?.id,
+  }
+  const DEAL = 'id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
+  const out = []
+  for (const month of months(from, today.slice(0, 7))) {
+    const [y, m] = month.split('-').map(Number)
+    const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+    const start = shift(`${month}-01T00:00:00Z`, -5)
+    const end = shift(`${next}-01T00:00:00Z`, -5)
+    const [events, dialogs, adRows, manual] = await Promise.all([
+      all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.gte('entered_at', start).lt('entered_at', end)),
+      all(db, 'crm_lead_dialogs', 'lead_id, first_in, first_out, reply_at', (q) =>
+        q.or(`and(reply_at.gte.${start},reply_at.lt.${end}),and(first_out.gte.${start},first_out.lt.${end})`),
+      ),
+      all(db, 'ad_daily_stats', 'day, spend, ad_entity_id, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
+      all(db, 'spend_entries', 'spent_on, amount, demand_source_id, converter_id', (q) => q.eq('is_archived', false).gte('spent_on', `${month}-01`).lt('spent_on', `${next}-01`)),
+    ])
+    const byWindow = await all(db, 'deals', DEAL, (q) =>
+      q.or(`and(created_at.gte.${start},created_at.lt.${end}),and(sale_at.gte.${start},sale_at.lt.${end})`),
+    )
+    const have = new Set(byWindow.map((d: any) => d.id))
+    const haveCrm = new Set(byWindow.map((d: any) => String(d.crm_id)))
+    const extraIds = [...new Set(events.map((e: any) => e.deal_id))].filter((id) => !have.has(id))
+    const extraCrm = [...new Set(dialogs.map((g: any) => String(g.lead_id)))].filter((id) => !haveCrm.has(id))
+    const deals = [...byWindow]
+    for (let i = 0; i < extraIds.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('id', extraIds.slice(i, i + 200)))))
+    for (let i = 0; i < extraCrm.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('crm_id', extraCrm.slice(i, i + 200)))))
+    const spend = [
+      ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id, ad_id: r.ad_entity_id })),
+      ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),
+    ]
+    out.push(buildDaily({ month, today, deals, events, stages, spend, dialogs, groups }))
+  }
+  return { ok: true, generated: new Date().toISOString(), months: out }
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url)
   if (!safeEqual(url.searchParams.get('key') ?? '', Deno.env.get('DDS_SHEET_KEY') ?? '')) return json({ ok: false, error: 'unauthorized' }, 401)
@@ -70,6 +134,7 @@ Deno.serve(async (req) => {
   // свой эталон: принимаем и игнорируем, чтобы лист не перезаписал хаб.
   if (req.method === 'POST') return json({ ok: true, ignored: 'эталон ведётся в хабе' })
   try {
+    if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from))
     const [funds, items, rules, people, accounts, categories, levels, integ, etRow] = await Promise.all([
       all(db, 'fin_funds', '*'),
       all(db, 'fin_items', '*'),
