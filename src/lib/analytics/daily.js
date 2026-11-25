@@ -5,6 +5,7 @@
 // обращение клиента (is_unique), как в отчётах хаба. Постоянные — повторная продажа.
 // Даты — по Алматы. Этапы — по дню, когда сделка их прошла; продажи — по дню продажи.
 // Состоявшийся диалог — клиент ответил после сообщения менеджера (не автоответа; dialogOf);
+// процент игнора — доля заявок дня, где менеджер написал, а клиент не ответил (по дню заявки);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, факт оплат, маржа, производство.
@@ -98,9 +99,17 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   const leadsProfile = counter()
   const leadsGis = counter()
   const leadsNone = counter()
+  // Игнор (строка владельца 25.11): заявки дня, которым написал менеджер, а клиент ему не ответил.
+  const wrote = counter()
+  const silent = counter()
   for (const d of ok.filter(isNew)) {
     const at = day(d.created_at)
     add(leads, at)
+    const g = dialogOf.get(String(d.crm_id))
+    if (g?.first_out) {
+      add(wrote, at)
+      if (!g.reply_at) add(silent, at)
+    }
     if (d.demand_source_id === groups.instagram) add(leadsIg, at)
     if (conv(d, groups.site)) add(leadsSite, at)
     if (conv(d, groups.wa)) add(leadsWa, at)
@@ -166,6 +175,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   row(NEW, 'кол-во заявок', 'Таргет на профиль', 'count', leadsProfile)
   row(NEW, 'кол-во заявок', '2гис', 'count', leadsGis)
   row(NEW, 'кол-во заявок', 'Без источника', 'count', leadsNone)
+  ratio(NEW, null, 'процент игнора', 'pct', silent, wrote)
   row(NEW, null, 'кол-во состоявшихся диалогов', 'count', N.dialogs)
   ratio(NEW, null, 'конверсия из диалога в квал.лид', 'pct', N.qual, N.dialogs)
   row(NEW, null, 'кол-во квалифицированных лидов', 'count', N.qual)

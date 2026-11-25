@@ -101,7 +101,8 @@ async function analytics(db: any, from: string) {
     // Сообщения чатов — с запасом 14 дней до месяца: диалог начинается раньше, чем клиент ответил.
     const [events, chats, adRows, manual] = await Promise.all([
       all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.gte('entered_at', start).lt('entered_at', end)),
-      all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.gte('at', shift(start, -14 * 24)).lt('at', end).order('at')),
+      // и 14 дней после — ответ клиента на заявку конца месяца (процент игнора).
+      all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.gte('at', shift(start, -14 * 24)).lt('at', shift(end, 14 * 24)).order('at')),
       all(db, 'ad_daily_stats', 'day, spend, ad_entity_id, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
       all(db, 'spend_entries', 'spent_on, amount, demand_source_id, converter_id', (q) => q.eq('is_archived', false).gte('spent_on', `${month}-01`).lt('spent_on', `${next}-01`)),
     ])
@@ -111,10 +112,7 @@ async function analytics(db: any, from: string) {
       if (!msgs.has(k)) msgs.set(k, [])
       msgs.get(k)!.push(c)
     }
-    const inside = (t: string | null) => !!t && t >= start && t < end
-    const dialogs = [...msgs]
-      .map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
-      .filter((g) => inside(g.reply_at) || inside(g.first_out))
+    const dialogs = [...msgs].map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
     const byWindow = await all(db, 'deals', DEAL, (q) =>
       q.or(`and(created_at.gte.${start},created_at.lt.${end}),and(sale_at.gte.${start},sale_at.lt.${end})`),
     )
