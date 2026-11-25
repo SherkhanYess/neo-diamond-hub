@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildDaily, monthDays } from './daily.js'
+import { buildDaily, monthDays, dialogOf } from './daily.js'
 
 const IG = 'src-ig'
 const GIS = 'src-gis'
@@ -78,5 +78,24 @@ describe('Аналитика дохода по дням', () => {
     expect(at(OLD, 'кол-во квалифицированных лидов').total).toBe(1)
     expect(at(OLD, 'кол-во продаж - постоянные клиенты').byDay['2026-11-04']).toBe(1)
     expect(at(OLD, 'средний чек').total).toBe(300000)
+  })
+})
+
+describe('диалог: только ответ на сообщение менеджера', () => {
+  const at = (sec) => new Date(Date.parse('2026-11-20T10:00:00Z') + sec * 1000).toISOString()
+  it('автоответ (сразу после клиента и цепочка следом) не считается; ответ на менеджера — диалог', () => {
+    const d = dialogOf([
+      { at: at(0), dir: 'in' },
+      { at: at(7), dir: 'out' }, // автоприветствие
+      { at: at(12), dir: 'out' }, // бот, следом
+      { at: at(60), dir: 'in' }, // клиент ответил боту — ещё не диалог
+      { at: at(600), dir: 'out' }, // менеджер
+      { at: at(900), dir: 'in' }, // ответ менеджеру
+    ])
+    expect(d).toMatchObject({ first_in: at(0), first_out: at(600), reply_at: at(900) })
+  })
+  it('клиент ответил только боту — диалога нет; исходящий первым (повторные) — менеджер', () => {
+    expect(dialogOf([{ at: at(0), dir: 'in' }, { at: at(5), dir: 'out' }, { at: at(100), dir: 'in' }]).reply_at).toBeNull()
+    expect(dialogOf([{ at: at(0), dir: 'out' }, { at: at(3600), dir: 'in' }])).toMatchObject({ first_out: at(0), reply_at: at(3600) })
   })
 })

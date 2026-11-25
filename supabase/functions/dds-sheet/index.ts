@@ -13,7 +13,7 @@ import { sheetMonth, fpMonth, fpWeeks } from '../_shared/finance/sheet.js'
 import { buildEntries } from '../_shared/finance/layer.js'
 import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
-import { buildDaily } from '../_shared/analytics/daily.js'
+import { buildDaily, dialogOf } from '../_shared/analytics/daily.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
@@ -98,14 +98,23 @@ async function analytics(db: any, from: string) {
     const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
     const start = shift(`${month}-01T00:00:00Z`, -5)
     const end = shift(`${next}-01T00:00:00Z`, -5)
-    const [events, dialogs, adRows, manual] = await Promise.all([
+    // Сообщения чатов — с запасом 14 дней до месяца: диалог начинается раньше, чем клиент ответил.
+    const [events, chats, adRows, manual] = await Promise.all([
       all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.gte('entered_at', start).lt('entered_at', end)),
-      all(db, 'crm_lead_dialogs', 'lead_id, first_in, first_out, reply_at', (q) =>
-        q.or(`and(reply_at.gte.${start},reply_at.lt.${end}),and(first_out.gte.${start},first_out.lt.${end})`),
-      ),
+      all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.gte('at', shift(start, -14 * 24)).lt('at', end).order('at')),
       all(db, 'ad_daily_stats', 'day, spend, ad_entity_id, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
       all(db, 'spend_entries', 'spent_on, amount, demand_source_id, converter_id', (q) => q.eq('is_archived', false).gte('spent_on', `${month}-01`).lt('spent_on', `${next}-01`)),
     ])
+    const msgs = new Map<string, any[]>()
+    for (const c of chats) {
+      const k = String(c.lead_id)
+      if (!msgs.has(k)) msgs.set(k, [])
+      msgs.get(k)!.push(c)
+    }
+    const inside = (t: string | null) => !!t && t >= start && t < end
+    const dialogs = [...msgs]
+      .map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
+      .filter((g) => inside(g.reply_at) || inside(g.first_out))
     const byWindow = await all(db, 'deals', DEAL, (q) =>
       q.or(`and(created_at.gte.${start},created_at.lt.${end}),and(sale_at.gte.${start},sale_at.lt.${end})`),
     )

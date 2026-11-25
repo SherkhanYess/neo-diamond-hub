@@ -4,13 +4,40 @@
 // Новые клиенты — первичная продажа (не повторная), без двойников; заявки и этапы — только первое
 // обращение клиента (is_unique), как в отчётах хаба. Постоянные — повторная продажа.
 // Даты — по Алматы. Этапы — по дню, когда сделка их прошла; продажи — по дню продажи.
-// Состоявшийся диалог — клиент ответил после нашего сообщения (crm_lead_dialogs.reply_at);
+// Состоявшийся диалог — клиент ответил после сообщения менеджера (не автоответа; dialogOf);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, факт оплат, маржа, производство.
 
 const day = (ts) => (ts ? new Date(Date.parse(ts) + 5 * 3600000).toISOString().slice(0, 10) : null)
 const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ', 'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ']
+
+/**
+ * Диалог сделки по её сообщениям чата [{ at, dir: 'in'|'out' }] (владелец 25.11: считать только ответ
+ * на сообщение менеджера). amoCRM не помечает автоответы, поэтому: исходящее не позже autoSec после
+ * сообщения клиента или следом за другим автоответом — автоответ (бот отвечает сразу), иначе — менеджер.
+ * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него }
+ */
+export function dialogOf(messages, autoSec = 30) {
+  const ms = [...messages].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  let prev = null
+  let first_in = null
+  let first_out = null
+  let reply_at = null
+  for (const m of ms) {
+    const t = Date.parse(m.at)
+    if (m.dir === 'in') {
+      first_in ??= m.at
+      if (first_out && !reply_at && t > Date.parse(first_out)) reply_at = m.at
+      prev = { t, kind: 'in' }
+      continue
+    }
+    const auto = !!prev && prev.kind !== 'mgr' && t - prev.t <= autoSec * 1000
+    if (!auto) first_out ??= m.at
+    prev = { t, kind: auto ? 'auto' : 'mgr' }
+  }
+  return { first_in, first_out, reply_at }
+}
 
 export function monthDays(month) {
   const [y, m] = month.split('-').map(Number)
