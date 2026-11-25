@@ -72,10 +72,17 @@ describe('Аналитика дохода по дням', () => {
     expect(at(NEW, 'кол-во назначенных примерок').byDay['2026-11-03']).toBe(1)
     expect(at(NEW, 'кол-во продаж - новые клиенты').total).toBe(0)
   })
-  it('процент игнора: из заявок дня, где написал менеджер, — без ответа клиента', () => {
-    const ig = at(NEW, 'процент игнора')
-    expect(ig.byDay['2026-11-02']).toBe(0) // 101 ответил
-    expect(ig.byDay['2026-11-03']).toBe(1) // 102 молчит
+  it('процент игнора: из заявок дня, где мы написали, — клиент не ответил вообще', () => {
+    const R2 = buildDaily({
+      month: '2026-11', today: '2026-11-04', deals, events, stages, spend, groups,
+      dialogs: [
+        { lead_id: 101, any_out: T('2026-11-02', 11), any_reply: true }, // ответил хотя бы боту — не игнор
+        { lead_id: 102, any_out: T('2026-11-03', 2), any_reply: false }, // молчит
+      ],
+    })
+    const ig = R2.rows.find((r) => r.match === 'процент игнора')
+    expect(ig.byDay['2026-11-02']).toBe(0)
+    expect(ig.byDay['2026-11-03']).toBe(1)
     expect(ig.total).toBe(0.5)
   })
   it('постоянные: исходящий — первыми написали мы; ответ — состоявшийся; продажи и чек', () => {
@@ -98,10 +105,11 @@ describe('диалог: только ответ на сообщение мене
       { at: at(600), dir: 'out' }, // менеджер
       { at: at(900), dir: 'in' }, // ответ менеджеру
     ])
-    expect(d).toMatchObject({ first_in: at(0), first_out: at(600), reply_at: at(900) })
+    expect(d).toMatchObject({ first_in: at(0), first_out: at(600), reply_at: at(900), any_out: at(7), any_reply: true })
   })
   it('клиент ответил только боту — диалога нет; исходящий первым (повторные) — менеджер', () => {
-    expect(dialogOf([{ at: at(0), dir: 'in' }, { at: at(5), dir: 'out' }, { at: at(100), dir: 'in' }]).reply_at).toBeNull()
+    expect(dialogOf([{ at: at(0), dir: 'in' }, { at: at(5), dir: 'out' }, { at: at(100), dir: 'in' }])).toMatchObject({ reply_at: null, any_reply: true })
+    expect(dialogOf([{ at: at(0), dir: 'in' }, { at: at(5), dir: 'out' }]).any_reply).toBe(false) // игнор
     expect(dialogOf([{ at: at(0), dir: 'out' }, { at: at(3600), dir: 'in' }])).toMatchObject({ first_out: at(0), reply_at: at(3600) })
   })
 })

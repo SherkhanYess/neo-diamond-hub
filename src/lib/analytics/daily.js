@@ -5,7 +5,7 @@
 // обращение клиента (is_unique), как в отчётах хаба. Постоянные — повторная продажа.
 // Даты — по Алматы. Этапы — по дню, когда сделка их прошла; продажи — по дню продажи.
 // Состоявшийся диалог — клиент ответил после сообщения менеджера (не автоответа; dialogOf);
-// процент игнора — доля заявок дня, где менеджер написал, а клиент не ответил (по дню заявки);
+// процент игнора — доля заявок дня, где мы написали, а клиент не ответил вообще (по дню заявки);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, факт оплат, маржа, производство.
@@ -17,7 +17,8 @@ const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', '�
  * Диалог сделки по её сообщениям чата [{ at, dir: 'in'|'out' }] (владелец 25.11: считать только ответ
  * на сообщение менеджера). amoCRM не помечает автоответы, поэтому: исходящее не позже autoSec после
  * сообщения клиента или следом за другим автоответом — автоответ (бот отвечает сразу), иначе — менеджер.
- * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него }
+ * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него,
+ *   any_out — первое наше сообщение (и автоответ), any_reply — клиент вообще ответил после него }
  */
 export function dialogOf(messages, autoSec = 30) {
   const ms = [...messages].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
@@ -25,19 +26,23 @@ export function dialogOf(messages, autoSec = 30) {
   let first_in = null
   let first_out = null
   let reply_at = null
+  let any_out = null
+  let any_reply = false
   for (const m of ms) {
     const t = Date.parse(m.at)
     if (m.dir === 'in') {
       first_in ??= m.at
+      if (any_out && t > Date.parse(any_out)) any_reply = true
       if (first_out && !reply_at && t > Date.parse(first_out)) reply_at = m.at
       prev = { t, kind: 'in' }
       continue
     }
+    any_out ??= m.at
     const auto = !!prev && prev.kind !== 'mgr' && t - prev.t <= autoSec * 1000
     if (!auto) first_out ??= m.at
     prev = { t, kind: auto ? 'auto' : 'mgr' }
   }
-  return { first_in, first_out, reply_at }
+  return { first_in, first_out, reply_at, any_out, any_reply }
 }
 
 export function monthDays(month) {
@@ -99,16 +104,16 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   const leadsProfile = counter()
   const leadsGis = counter()
   const leadsNone = counter()
-  // Игнор (строка владельца 25.11): заявки дня, которым написал менеджер, а клиент ему не ответил.
+  // Игнор (владелец 25.11): заявки дня, где мы написали (и автоответ тоже), а клиент не ответил вообще.
   const wrote = counter()
   const silent = counter()
   for (const d of ok.filter(isNew)) {
     const at = day(d.created_at)
     add(leads, at)
     const g = dialogOf.get(String(d.crm_id))
-    if (g?.first_out) {
+    if (g?.any_out) {
       add(wrote, at)
-      if (!g.reply_at) add(silent, at)
+      if (!g.any_reply) add(silent, at)
     }
     if (d.demand_source_id === groups.instagram) add(leadsIg, at)
     if (conv(d, groups.site)) add(leadsSite, at)
