@@ -120,7 +120,8 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
     if (conv(d, groups.wa)) add(leadsWa, at)
     if (conv(d, groups.profile)) add(leadsProfile, at)
     if (d.demand_source_id === groups.gis) add(leadsGis, at)
-    if (d.demand_source_id === groups.none) add(leadsNone, at)
+    // Источник не определён вовсе (пустое поле в amoCRM) — тоже «Без источника»: строки листа складываются в итог.
+    if (d.demand_source_id === groups.none || !d.demand_source_id) add(leadsNone, at)
   }
 
   // Этапы, продажи, диалоги

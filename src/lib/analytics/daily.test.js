@@ -57,6 +57,9 @@ describe('Аналитика дохода по дням', () => {
     expect(at(NEW, 'Таргет вотсап', 'кол-во заявок').total).toBe(1)
     expect(at(NEW, 'Таргет сайт', 'кол-во заявок').total).toBe(1)
     expect(at(NEW, '2гис', 'кол-во заявок').total).toBe(1)
+    const R3 = buildDaily({ month: '2026-11', today: '2026-11-04', events: [], stages, spend: [], dialogs: [], groups,
+      deals: [{ id: 9, crm_id: '109', created_at: T('2026-11-02'), demand_source_id: null }, { id: 10, crm_id: '110', created_at: T('2026-11-02'), demand_source_id: NONE }] })
+    expect(R3.rows.find((r) => r.match === 'Без источника').total).toBe(2) // пустой источник — тоже «Без источника»
   })
   it('бюджет, объявления с расходом, стоимость заявки (Инстаграм)', () => {
     expect(at(NEW, 'кол-во бюджета').byDay['2026-11-02']).toBe(15000)
