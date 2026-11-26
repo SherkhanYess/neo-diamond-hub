@@ -516,12 +516,14 @@ function syncAnalytics() {
         else sh.getRange(r, b.col).setValue(total)
         sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
       }
-      // Расчётные строки: одна формула на итог месяца и каждый день (A1 — R1C1 с IFERROR лист не разбирает).
+      // Расчётные строки: одна формула на итог месяца и каждый день. Разделитель аргументов — по
+      // локали таблицы (у русской «;», с «,» формула не разбирается и даёт #ERROR!).
       const letters = Array.from({ length: width }, (_, i) => sh.getRange(1, b.col + i).getA1Notation().replace(/\d+/g, ''))
+      const sep = /^(en|ja|zh|ko|th|he|hi)/.test(SpreadsheetApp.getActive().getSpreadsheetLocale()) ? ',' : ';'
       for (const [r, formula, kind] of calc) {
         if (!r || !formula) continue
         const rg = sh.getRange(r, b.col, 1, width)
-        rg.setFormulas([letters.map((L) => formula.replace(/R(\d+)C/g, (_, row) => L + row))])
+        rg.setFormulas([letters.map((L) => formula.replace(/R(\d+)C/g, (_, row) => L + row).replace(',""', sep + '""'))])
         rg.setNumberFormat(FMT[kind])
       }
     }
