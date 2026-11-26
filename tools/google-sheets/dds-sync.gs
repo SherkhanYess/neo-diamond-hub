@@ -452,9 +452,12 @@ function fpWiden(sh, last) {
 // (dds-sheet?kind=analytics, src/lib/analytics/daily.js), здесь — только запись.
 // Блок месяца: столбец месяца (итог) + столбцы дней «1.11»…; нет блока — создаётся по образцу первого.
 // Строка ищется по началу названия в A внутри своего раздела («НОВЫЕ КЛИЕНТЫ», «ПОСТОЯННЫЕ КЛИЕНТЫ»),
-// строки-источники — под своим заголовком («кол-во бюджета», «кол-во заявок»). Пишет только то, что
-// отдал хаб; ручные строки (ТикТок эфиры, 2ГИС-бюджет, база, факт оплат, производство…) не трогает.
-// Формулы не трогает, кроме итога «кол-во продаж» = продажи новых + постоянных.
+// строки-источники — под своим заголовком («кол-во бюджета», «кол-во заявок»).
+// Хаб пишет только исходные числа по дням (строки-источники, этапы, продажи); итог месяца у них —
+// =SUM(дни). Всё расчётное — формулы листа (anCalc, владелец 26.11): суммы источников, стоимость
+// заявки, конверсии, средний чек. Исключения — числом из хаба: итог «кол-во рекламных объявлений»
+// (разные объявления за месяц, не сумма дней) и «процент игнора» (считается по сообщениям чатов).
+// Ручные строки (ТикТок эфиры, бюджеты 2ГИС/без источника, база, факт оплат, производство…) не трогает.
 const AN_SHEET = 'аналитика дохода'
 const AN_FROM = '2026-11'
 const AN_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
@@ -488,10 +491,15 @@ function syncAnalytics() {
       return p ? find(p + 1, Math.min(end, p + 12), x.match) : 0
     }
     const FMT = { money: '#,##0', count: '0', pct: '0%' }
-    const missing = []
+    const R = (section, match, parent) => rowOf({ section, match, parent: parent || null })
+    const calc = anCalc(R)
+    const calcRows = new Set(calc.map((c) => c[0]).filter(Boolean))
+    const HUB_TOTAL = ['кол-во рекламных объявлений', 'процент игнора'] // итог месяца — числом из хаба
+    const missing = calc.filter((c) => !c[0] || !c[1]).map((c) => c[3])
     for (const m of body.months) {
       const b = anBlock(sh, m)
-      const width = 1 + m.days.length
+      const n = m.days.length
+      const width = 1 + n
       const formulas = sh.getRange(1, b.col, last, width).getFormulas()
       for (const x of m.rows) {
         const r = rowOf(x)
@@ -499,18 +507,22 @@ function syncAnalytics() {
           missing.push(`${x.section} / ${x.parent ? x.parent + ' / ' : ''}${x.match}`)
           continue
         }
-        const line = [x.total == null ? '' : x.total].concat(m.days.map((d) => (x.byDay[d] == null ? '' : x.byDay[d])))
+        if (calcRows.has(r)) continue // расчётная строка — формула листа, ниже
         const f = formulas[r - 1]
-        const out = line.map((v, i) => (f[i] ? f[i] : v))
-        const rg = sh.getRange(r, b.col, 1, width)
-        rg.setValues([out])
-        rg.setNumberFormat(FMT[x.kind] || '0')
+        const days = m.days.map((d, i) => (f[i + 1] ? f[i + 1] : x.byDay[d] == null ? '' : x.byDay[d]))
+        const total = HUB_TOTAL.indexOf(x.match) >= 0 ? (x.total == null ? '' : x.total) : `=SUM(R${r}C${b.col + 1}:R${r}C${b.col + n})`
+        sh.getRange(r, b.col + 1, 1, n).setValues([days])
+        if (String(total)[0] === '=') sh.getRange(r, b.col).setFormulaR1C1(total)
+        else sh.getRange(r, b.col).setValue(total)
+        sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
       }
-      // ИТОГО «кол-во продаж» = продажи новых + постоянных (формула листа ссылалась не на ту строку).
-      const total = find(sectionAt('итого') + 1, sectionEnd(sectionAt('итого')), 'кол-во продаж')
-      const a = rowOf({ section: 'новые клиенты', match: 'кол-во продаж - новые' })
-      const c = rowOf({ section: 'постоянные клиенты', match: 'кол-во продаж - постоянные' })
-      if (total && a && c) sh.getRange(total, b.col, 1, width).setFormulaR1C1(`=R${a}C+R${c}C`)
+      // Расчётные строки: одна формула на итог месяца и каждый день.
+      for (const [r, formula, kind] of calc) {
+        if (!r || !formula) continue
+        const rg = sh.getRange(r, b.col, 1, width)
+        rg.setFormulasR1C1([Array(width).fill(formula)])
+        rg.setNumberFormat(FMT[kind])
+      }
     }
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
     sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
@@ -518,6 +530,50 @@ function syncAnalytics() {
   } finally {
     lock.releaseLock()
   }
+}
+
+/**
+ * Расчётные строки листа: [строка, формула R1C1 (тот же столбец), формат, название].
+ * Стоимость заявки — рекламный бюджет / заявки с рекламы (Инстаграм-таргет + ТикТок эфиры);
+ * 2ГИС и «Без источника» без бюджета, в знаменатель не идут.
+ */
+function anCalc(R) {
+  const N = 'новые клиенты'
+  const O = 'постоянные клиенты'
+  const B = 'кол-во бюджета'
+  const L = 'кол-во заявок'
+  const add = (rs) => (rs.every(Boolean) ? '=' + rs.map((r) => `R${r}C`).join('+') : '')
+  const div = (a, b) => (a && b ? `=IFERROR(R${a}C/R${b}C,"")` : '')
+  const bud = R(N, B)
+  const igL = R(N, 'Инстаграм', L)
+  const ttL = R(N, 'ТикТок', L)
+  const rows = [
+    [R(N, 'Инстаграм', B), add([R(N, 'Таргет сайт', B), R(N, 'Таргет вотсап', B), R(N, 'Таргет на профиль', B)]), 'money', 'бюджет Инстаграм'],
+    [bud, add([R(N, 'Инстаграм', B), R(N, 'ТикТок', B), R(N, '2гис', B), R(N, 'Без источника', B)]), 'money', 'кол-во бюджета'],
+    [igL, add([R(N, 'Таргет сайт', L), R(N, 'Таргет вотсап', L), R(N, 'Таргет на профиль', L)]), 'count', 'заявки Инстаграм'],
+    [R(N, L), add([igL, ttL, R(N, '2гис', L), R(N, 'Без источника', L)]), 'count', 'кол-во заявок'],
+    [R(N, 'стоимость заявки'), bud && igL && ttL ? `=IFERROR(R${bud}C/(R${igL}C+R${ttL}C),"")` : '', 'money', 'стоимость заявки'],
+  ]
+  const chain = (S, pairs) => {
+    for (const [label, a, b, kind] of pairs) rows.push([R(S, label), div(R(S, a), R(S, b)), kind, `${S} / ${label}`])
+  }
+  chain(N, [
+    ['конверсия из диалога в квал', 'кол-во квалифицированных', 'кол-во состоявшихся диалогов', 'pct'],
+    ['конверсия из квал.лидов в назначенные', 'кол-во назначенных', 'кол-во квалифицированных', 'pct'],
+    ['конверсия из назначенных в состоявшиеся', 'кол-во состоявшихся примерок', 'кол-во назначенных', 'pct'],
+    ['конверсия из состоявшихся примерок в продажу', 'кол-во продаж', 'кол-во состоявшихся примерок', 'pct'],
+    ['средний чек', 'сумма продаж', 'кол-во продаж', 'money'],
+  ])
+  chain(O, [
+    ['конверсия из исходящего', 'кол-во состоявшихся диалогов', 'кол-во исходящих диалогов', 'pct'],
+    ['конверсия из диалога в квал', 'кол-во квалифицированных', 'кол-во состоявшихся диалогов', 'pct'],
+    ['конверсия из квал.лида в продажу', 'кол-во продаж', 'кол-во квалифицированных', 'pct'],
+    ['средний чек', 'сумма продаж', 'кол-во продаж', 'money'],
+  ])
+  // ИТОГО «кол-во продаж» = продажи новых + постоянных.
+  const total = R('итого', 'кол-во продаж')
+  rows.push([total, add([R(N, 'кол-во продаж - новые'), R(O, 'кол-во продаж - постоянные')]), 'count', 'итого / кол-во продаж'])
+  return rows
 }
 
 /** Блок месяца { col } — столбец итога месяца, дальше дни. Нет — создаётся по образцу первого блока. */
