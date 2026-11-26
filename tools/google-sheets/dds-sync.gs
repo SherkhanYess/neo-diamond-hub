@@ -516,14 +516,12 @@ function syncAnalytics() {
         else sh.getRange(r, b.col).setValue(total)
         sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
       }
-      // Расчётные строки: одна формула на итог месяца и каждый день. Разделитель аргументов — по
-      // локали таблицы (у русской «;», с «,» формула не разбирается и даёт #ERROR!).
+      // Расчётные строки: одна формула на итог месяца и каждый день (A1: E9/E21).
       const letters = Array.from({ length: width }, (_, i) => sh.getRange(1, b.col + i).getA1Notation().replace(/\d+/g, ''))
-      const sep = /^(en|ja|zh|ko|th|he|hi)/.test(SpreadsheetApp.getActive().getSpreadsheetLocale()) ? ',' : ';'
       for (const [r, formula, kind] of calc) {
         if (!r || !formula) continue
         const rg = sh.getRange(r, b.col, 1, width)
-        rg.setFormulas([letters.map((L) => formula.replace(/R(\d+)C/g, (_, row) => L + row).replace(',""', sep + '""'))])
+        rg.setFormulas([letters.map((L) => formula.replace(/R(\d+)C/g, (_, row) => L + row))])
         rg.setNumberFormat(FMT[kind])
       }
     }
@@ -537,8 +535,8 @@ function syncAnalytics() {
 
 /**
  * Расчётные строки листа: [строка, формула (RnC — строка n того же столбца), формат, название].
- * Стоимость заявки — рекламный бюджет / заявки с рекламы (Инстаграм-таргет + ТикТок эфиры);
- * 2ГИС и «Без источника» без бюджета, в знаменатель не идут.
+ * Деления — простые (владелец 26.11): стоимость заявки = кол-во бюджета / кол-во заявок,
+ * конверсии и чек — строка / строка.
  */
 function anCalc(R) {
   const N = 'новые клиенты'
@@ -546,7 +544,7 @@ function anCalc(R) {
   const B = 'кол-во бюджета'
   const L = 'кол-во заявок'
   const add = (rs) => (rs.every(Boolean) ? '=' + rs.map((r) => `R${r}C`).join('+') : '')
-  const div = (a, b) => (a && b ? `=IFERROR(R${a}C/R${b}C,"")` : '')
+  const div = (a, b) => (a && b ? `=R${a}C/R${b}C` : '')
   const bud = R(N, B)
   const igL = R(N, 'Инстаграм', L)
   const ttL = R(N, 'ТикТок', L)
@@ -555,7 +553,7 @@ function anCalc(R) {
     [bud, add([R(N, 'Инстаграм', B), R(N, 'ТикТок', B), R(N, '2гис', B), R(N, 'Без источника', B)]), 'money', 'кол-во бюджета'],
     [igL, add([R(N, 'Таргет сайт', L), R(N, 'Таргет вотсап', L), R(N, 'Таргет на профиль', L)]), 'count', 'заявки Инстаграм'],
     [R(N, L), add([igL, ttL, R(N, '2гис', L), R(N, 'Без источника', L)]), 'count', 'кол-во заявок'],
-    [R(N, 'стоимость заявки'), bud && igL && ttL ? `=IFERROR(R${bud}C/(R${igL}C+R${ttL}C),"")` : '', 'money', 'стоимость заявки'],
+    [R(N, 'стоимость заявки'), div(bud, R(N, L)), 'money', 'стоимость заявки'],
   ]
   const chain = (S, pairs) => {
     for (const [label, a, b, kind] of pairs) rows.push([R(S, label), div(R(S, a), R(S, b)), kind, `${S} / ${label}`])
