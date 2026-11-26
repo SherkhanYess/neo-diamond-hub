@@ -91,7 +91,7 @@ async function analytics(db: any, from: string) {
     set: stagesAll.find((s: any) => /назнач/i.test(s.name))?.id,
     held: stagesAll.find((s: any) => /состоял/i.test(s.name))?.id,
   }
-  const DEAL = 'id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
+  const DEAL = 'id, crm_id, contact_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
   const out = []
   for (const month of months(from, today.slice(0, 7))) {
     const [y, m] = month.split('-').map(Number)
@@ -112,17 +112,31 @@ async function analytics(db: any, from: string) {
       if (!msgs.has(k)) msgs.set(k, [])
       msgs.get(k)!.push(c)
     }
-    const dialogs = [...msgs].map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
     const byWindow = await all(db, 'deals', DEAL, (q) =>
       q.or(`and(created_at.gte.${start},created_at.lt.${end}),and(sale_at.gte.${start},sale_at.lt.${end})`),
     )
     const have = new Set(byWindow.map((d: any) => d.id))
     const haveCrm = new Set(byWindow.map((d: any) => String(d.crm_id)))
     const extraIds = [...new Set(events.map((e: any) => e.deal_id))].filter((id) => !have.has(id))
-    const extraCrm = [...new Set(dialogs.map((g: any) => String(g.lead_id)))].filter((id) => !haveCrm.has(id))
+    const extraCrm = [...msgs.keys()].filter((id) => !haveCrm.has(id))
     const deals = [...byWindow]
     for (let i = 0; i < extraIds.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('id', extraIds.slice(i, i + 200)))))
     for (let i = 0; i < extraCrm.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('crm_id', extraCrm.slice(i, i + 200)))))
+    // Пара Wazzup: переписка часто лежит во второй сделке пары (двойник, is_ignored) — отдаём её считаемой.
+    const keptOf = new Map<string, string>()
+    const live = deals.filter((d: any) => !d.is_ignored && d.contact_id)
+    for (const t of deals) {
+      if (!t.is_ignored || !t.contact_id) continue
+      const k = live.find((d: any) => d.contact_id === t.contact_id && Math.abs(Date.parse(d.created_at) - Date.parse(t.created_at)) <= 60000)
+      if (k) keptOf.set(String(t.crm_id), String(k.crm_id))
+    }
+    const merged = new Map<string, any[]>()
+    for (const [id, ms] of msgs) {
+      const k = keptOf.get(id) ?? id
+      if (!merged.has(k)) merged.set(k, [])
+      merged.get(k)!.push(...ms)
+    }
+    const dialogs = [...merged].map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
     const spend = [
       ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id, ad_id: r.ad_entity_id })),
       ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),

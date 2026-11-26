@@ -57,9 +57,17 @@ describe('Аналитика дохода по дням', () => {
     expect(at(NEW, 'Таргет вотсап', 'кол-во заявок').total).toBe(1)
     expect(at(NEW, 'Таргет сайт', 'кол-во заявок').total).toBe(1)
     expect(at(NEW, '2гис', 'кол-во заявок').total).toBe(1)
-    const R3 = buildDaily({ month: '2026-11', today: '2026-11-04', events: [], stages, spend: [], dialogs: [], groups,
-      deals: [{ id: 9, crm_id: '109', created_at: T('2026-11-02'), demand_source_id: null }, { id: 10, crm_id: '110', created_at: T('2026-11-02'), demand_source_id: NONE }] })
-    expect(R3.rows.find((r) => r.match === 'Без источника').total).toBe(2) // пустой источник — тоже «Без источника»
+    const R3 = buildDaily({ month: '2026-11', today: '2026-11-04', events: [], stages, spend: [], groups,
+      dialogs: [{ lead_id: 109, n_in: 2 }, { lead_id: 110, n_in: 3 }, { lead_id: 111, n_in: 1 }],
+      deals: [
+        { id: 9, crm_id: '109', created_at: T('2026-11-02'), demand_source_id: null },
+        { id: 10, crm_id: '110', created_at: T('2026-11-02'), demand_source_id: NONE },
+        { id: 11, crm_id: '111', created_at: T('2026-11-02'), demand_source_id: NONE }, // одно сообщение — холодное
+        { id: 12, crm_id: '112', created_at: T('2026-11-02'), demand_source_id: NONE }, // без переписки
+        { id: 13, crm_id: '113', created_at: T('2026-11-02'), demand_source_id: GIS }, // 2ГИС — заявка без условий
+      ] })
+    expect(R3.rows.find((r) => r.match === 'Без источника').total).toBe(2) // пустой источник — тоже «Без источника»; 2+ сообщения
+    expect(R3.rows.find((r) => r.match === 'кол-во заявок').total).toBe(3)
   })
   it('бюджет, объявления с расходом, стоимость заявки (Инстаграм)', () => {
     expect(at(NEW, 'кол-во бюджета').byDay['2026-11-02']).toBe(15000)
@@ -108,7 +116,7 @@ describe('диалог: только ответ на сообщение мене
       { at: at(600), dir: 'out' }, // менеджер
       { at: at(900), dir: 'in' }, // ответ менеджеру
     ])
-    expect(d).toMatchObject({ first_in: at(0), first_out: at(600), reply_at: at(900), any_out: at(7), any_reply: true })
+    expect(d).toMatchObject({ first_in: at(0), first_out: at(600), reply_at: at(900), any_out: at(7), any_reply: true, n_in: 3 })
   })
   it('клиент ответил только боту — диалога нет; исходящий первым (повторные) — менеджер', () => {
     expect(dialogOf([{ at: at(0), dir: 'in' }, { at: at(5), dir: 'out' }, { at: at(100), dir: 'in' }])).toMatchObject({ reply_at: null, any_reply: true })

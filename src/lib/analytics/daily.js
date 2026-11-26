@@ -18,7 +18,8 @@ const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', '�
  * на сообщение менеджера). amoCRM не помечает автоответы, поэтому: исходящее не позже autoSec после
  * сообщения клиента или следом за другим автоответом — автоответ (бот отвечает сразу), иначе — менеджер.
  * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него,
- *   any_out — первое наше сообщение (и автоответ), any_reply — клиент вообще ответил после него }
+ *   any_out — первое наше сообщение (и автоответ), any_reply — клиент вообще ответил после него,
+ *   n_in — сколько сообщений написал клиент }
  */
 export function dialogOf(messages, autoSec = 30) {
   const ms = [...messages].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
@@ -28,9 +29,11 @@ export function dialogOf(messages, autoSec = 30) {
   let reply_at = null
   let any_out = null
   let any_reply = false
+  let n_in = 0
   for (const m of ms) {
     const t = Date.parse(m.at)
     if (m.dir === 'in') {
+      n_in++
       first_in ??= m.at
       if (any_out && t > Date.parse(any_out)) any_reply = true
       if (first_out && !reply_at && t > Date.parse(first_out)) reply_at = m.at
@@ -42,7 +45,7 @@ export function dialogOf(messages, autoSec = 30) {
     if (!auto) first_out ??= m.at
     prev = { t, kind: auto ? 'auto' : 'mgr' }
   }
-  return { first_in, first_out, reply_at, any_out, any_reply }
+  return { first_in, first_out, reply_at, any_out, any_reply, n_in }
 }
 
 export function monthDays(month) {
@@ -70,6 +73,10 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   }
   const ok = deals.filter((d) => !d.is_ignored)
   const isNew = (d) => !d.is_repeat && d.is_unique !== false
+  // «Без источника» (и пустой источник) — заявка, только если клиент написал 2+ сообщения
+  // (владелец 26.11: одно «здравствуйте» и тишина — холодное обращение, не заявка).
+  const sourceless = (d) => !d.demand_source_id || d.demand_source_id === groups.none
+  const isLead = (d) => isNew(d) && (!sourceless(d) || (dialogOf.get(String(d.crm_id))?.n_in || 0) >= 2)
   const byId = new Map(ok.map((d) => [d.id, d]))
   const dialogOf = new Map(dialogs.map((x) => [String(x.lead_id), x]))
   const conv = (d, ids) => ids.includes(d.converter_id)
@@ -107,7 +114,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   // Игнор (владелец 25.11): заявки дня, где мы написали (и автоответ тоже), а клиент не ответил вообще.
   const wrote = counter()
   const silent = counter()
-  for (const d of ok.filter(isNew)) {
+  for (const d of ok.filter(isLead)) {
     const at = day(d.created_at)
     add(leads, at)
     const g = dialogOf.get(String(d.crm_id))
@@ -121,7 +128,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
     if (conv(d, groups.profile)) add(leadsProfile, at)
     if (d.demand_source_id === groups.gis) add(leadsGis, at)
     // Источник не определён вовсе (пустое поле в amoCRM) — тоже «Без источника»: строки листа складываются в итог.
-    if (d.demand_source_id === groups.none || !d.demand_source_id) add(leadsNone, at)
+    if (sourceless(d)) add(leadsNone, at)
   }
 
   // Этапы, продажи, диалоги
