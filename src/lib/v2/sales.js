@@ -63,7 +63,7 @@ export function counts(deals, reached, stages) {
     if (!inCohort(d)) {
       // продана в периоде, заявка раньше — только продажа
     } else if (d.is_unique === false) {
-      c.repeats++
+      if (!d.is_reload) c.repeats++ // перезагрузка WhatsApp (0042) — ни лид, ни повторное обращение
     } else {
       c.leads++
       if (r.has(stages.qual)) c.quals++

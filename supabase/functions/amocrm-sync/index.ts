@@ -607,6 +607,9 @@ Deno.serve(async (req) => {
     const ctx = await loadContext(db, get, cfg)
     const res = await processLeads(db, [...leads.values()], cfg, ctx)
     Object.assign(stats, { events: evCount, leads: leads.size, ...res })
+    // Пачки перезагрузки WhatsApp (0042): 15+ сделок за ±5 мин — не новые заявки.
+    const { data: reload } = await db.rpc('mark_reload_bursts', { days: 7 })
+    if (reload) Object.assign(stats, { reload })
     await db
       .from('integrations')
       .update({
