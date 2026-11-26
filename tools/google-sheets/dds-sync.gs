@@ -516,11 +516,12 @@ function syncAnalytics() {
         else sh.getRange(r, b.col).setValue(total)
         sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
       }
-      // Расчётные строки: одна формула на итог месяца и каждый день.
+      // Расчётные строки: одна формула на итог месяца и каждый день (A1 — R1C1 с IFERROR лист не разбирает).
+      const letters = Array.from({ length: width }, (_, i) => sh.getRange(1, b.col + i).getA1Notation().replace(/\d+/g, ''))
       for (const [r, formula, kind] of calc) {
         if (!r || !formula) continue
         const rg = sh.getRange(r, b.col, 1, width)
-        rg.setFormulasR1C1([Array(width).fill(formula)])
+        rg.setFormulas([letters.map((L) => formula.replace(/R(\d+)C/g, (_, row) => L + row))])
         rg.setNumberFormat(FMT[kind])
       }
     }
@@ -533,7 +534,7 @@ function syncAnalytics() {
 }
 
 /**
- * Расчётные строки листа: [строка, формула R1C1 (тот же столбец), формат, название].
+ * Расчётные строки листа: [строка, формула (RnC — строка n того же столбца), формат, название].
  * Стоимость заявки — рекламный бюджет / заявки с рекламы (Инстаграм-таргет + ТикТок эфиры);
  * 2ГИС и «Без источника» без бюджета, в знаменатель не идут.
  */
