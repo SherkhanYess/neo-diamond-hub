@@ -13,8 +13,14 @@ const sgn = (v) => (Math.round(v) > 0 ? `+${n0(v)}` : Math.round(v) < 0 ? `−${
 const pc = (v) => (Number.isFinite(v) && Math.abs(v) >= 0.00005 ? `${(v * 100).toLocaleString('ru-RU', { maximumFractionDigits: Math.abs(v) < 0.001 ? 2 : 1 })}%` : '')
 const dm = (d) => `${Number(d.slice(8, 10))} ${MON_S[Number(d.slice(5, 7)) - 1]}`
 
-// Отклонение уже со знаком «по смыслу»: плюс — лучше плана (зелёный), минус — хуже (красный), как в листе.
+// Отклонение суммой уже со знаком «по смыслу»: плюс — лучше плана (зелёный), минус — хуже (красный), как в листе.
 const devTone = (dev) => (dev > 0.5 ? 'fp__dev--good' : dev < -0.5 ? 'fp__dev--bad' : '')
+// Отклонение % = ЦЕЛЬ % − % факта (как в листе): у расходов плюс — хорошо, у выручки, маржи, прибыли и
+// фондов владельца (goodPct) доля выше цели — хорошо, т. е. минус — зелёный.
+const pctTone = (v, goodPct) => {
+  if (!Number.isFinite(v) || Math.abs(v) < 0.00005) return ''
+  return (goodPct ? v < 0 : v > 0) ? 'fp__dev--good' : 'fp__dev--bad'
+}
 
 function sourceLabel(r, partial) {
   if (r.owner) return r.key === 'charity' && r.pct == null ? 'доля от фонда дивидендов (эталон)' : '% эталона × маржа факта'
@@ -56,9 +62,11 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
       <tr className={`dds__row dds__row--fund ${bad ? 'fp__bad' : ''}`}>
         <td className="dds__name">{r.name}</td>
         <td>{n0(r.plan)}</td>
+        <td>{pc(r.goalPct)}</td>
         <td className={r.ops.length ? 'is-click' : ''} onClick={() => r.ops.length && open(r.name, r.ops)}>{n0(r.fact)}</td>
+        <td>{pc(r.factPct)}</td>
         <td className={devTone(r.dev)}>{sgn(r.dev)}</td>
-        <td className={devTone(r.dev)}>{pc(r.devPct)}</td>
+        <td className={pctTone(r.devPct, r.goodPct)}>{pc(r.devPct)}</td>
         <td className="fp__src">{sourceLabel(r, sel.partial)}</td>
       </tr>
     )
@@ -67,9 +75,11 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
     <tr className="dds__row dds__row--l0 fm__hl">
       <td className="dds__name">{label}</td>
       <td>{n0(line.plan)}</td>
+      <td>{pc(line.goalPct)}</td>
       <td className={ops?.length ? 'is-click' : ''} onClick={() => ops?.length && open(label, ops)}>{n0(line.fact)}</td>
+      <td>{pc(line.factPct)}</td>
       <td className={devTone(line.dev)}>{sgn(line.dev)}</td>
-      <td className={devTone(line.dev)}>{pc(line.devPct)}</td>
+      <td className={pctTone(line.devPct, line.goodPct)}>{pc(line.devPct)}</td>
       <td className="fp__src">{extra}</td>
     </tr>
   )
@@ -154,9 +164,11 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
             <tr>
               <th className="dds__name">Строка</th>
               <th>План</th>
+              <th>ЦЕЛЬ %</th>
               <th>Факт</th>
+              <th>% факта</th>
               <th>Отклонение</th>
-              <th>%</th>
+              <th title="ЦЕЛЬ % − % факта">Отклонение %</th>
               <th className="fp__src">Откуда берём факт</th>
             </tr>
           </thead>
@@ -168,7 +180,7 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
               return [
                 <tr key={b} className="dds__row dds__row--l0">
                   <td className="dds__name">{BLOCK[b]}</td>
-                  <td colSpan={5} />
+                  <td colSpan={7} />
                 </tr>,
                 ...rows.map((r) => <Row key={r.key} r={r} />),
                 b === 'variable' ? <Total key="margin" label="МАРЖА" line={fp.margin} extra="выручка − прямые переменные" /> : null,
@@ -179,7 +191,7 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
               <>
                 <tr className="dds__row dds__row--l0">
                   <td className="dds__name">Фонды владельца</td>
-                  <td colSpan={5} className="fp__src">в поиск дыр не входят</td>
+                  <td colSpan={7} className="fp__src">в поиск дыр не входят</td>
                 </tr>
                 {ownerRows.map((r) => (
                   <Row key={r.key} r={r} />
@@ -193,7 +205,8 @@ export default function FpView({ series, sheet, ownerOk, owner, hints, refs, act
       <p className="fin__legend">
         План = проценты эталона (вкладка «Эталон», ЦЕЛЬ месяца — снимок на его начало): прямые — × выручка, остальное — × маржа плана; план выручки = факт.
         Фонды владельца — % × маржа и в плане, и в факте. Отклонение по смыслу: у расходов план − факт (минус — перерасход),
-        у маржи, прибыли и фондов владельца — факт − план; % — от плановой базы. Клик по факту — операции Adesk.
+        у маржи, прибыли и фондов владельца — факт − план. Отклонение % = ЦЕЛЬ % − % факта (как в листе): у расходов плюс — хорошо,
+        у маржи, прибыли и фондов владельца доля выше цели — хорошо (зелёный минус). Клик по факту — операции Adesk.
       </p>
 
       {orders && <OrdersPanel orders={orders} cash={cash} />}

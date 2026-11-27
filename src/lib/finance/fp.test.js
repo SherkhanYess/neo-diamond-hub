@@ -112,10 +112,13 @@ describe('ФП план/факт: октябрь 2026 по правилам та
     near(r('salaries').fact, 2830000) // начислено за октябрь, оклады — из таблицы
     near(r('piece').fact, 1393757)
   })
-  it('отклонение по смыслу: расходы план − факт, владелец факт − план; % — от плановой базы', () => {
+  it('отклонение по смыслу: расходы план − факт, владелец факт − план; % — ЦЕЛЬ % − % факта (как в листе)', () => {
     near(r('purchases').dev, rev * 0.4803 - 25474922)
-    expect(r('purchases').devPct).toBeCloseTo(r('purchases').dev / rev, 9)
-    expect(r('ads').devPct).toBeCloseTo(r('ads').dev / marginPlan, 9)
+    expect(r('purchases').devPct).toBeCloseTo(r('purchases').pct - r('purchases').fact / fp.revenue.fact, 9)
+    expect(r('ads').devPct).toBeCloseTo(r('ads').pct - r('ads').fact / fp.margin.fact, 9)
+    expect(r('dividends').devPct).toBe(0) // у фондов владельца % факта = ЦЕЛЬ
+    expect(fp.margin.devPct).toBeCloseTo((fp.margin.plan - fp.margin.fact) / fp.revenue.fact, 9)
+    expect(fp.margin.goodPct).toBe(true)
     near(r('dividends').plan, marginPlan * et.funds.dividends.pct)
     near(r('dividends').fact, fp.margin.fact * et.funds.dividends.pct)
     near(r('dividends').dev, r('dividends').fact - r('dividends').plan, 0.01)

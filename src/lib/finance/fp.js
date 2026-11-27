@@ -5,8 +5,11 @@
 //     столбец B таблицы, переносится в fin_funds.fact_source); процент факта — следствие;
 //   • фонды владельца (дивиденды, благотворительность, развитие, резерв) — процент × маржа и в плане,
 //     и в факте (реальные выводы — отдельно, `actual`); благотворительность — доля от дивидендов.
-// Отклонение по смыслу: у расходов план − факт, у выручки, маржи, прибыли и фондов владельца —
-// факт − план; процент отклонения = отклонение ÷ плановая база. Плюс — лучше плана.
+// Отклонение суммой по смыслу: у расходов план − факт, у выручки, маржи, прибыли и фондов владельца —
+// факт − план (плюс — лучше плана). Процент — как в листе (владелец 27.11, «просто =G4-I4»): ЦЕЛЬ % −
+// % факта во всех строках; % факта — от выручки (прямые, маржа, прибыль) или маржи факта (остальное),
+// у фондов владельца % факта = ЦЕЛЬ. goodPct: у выручки, маржи, прибыли и фондов владельца доля выше
+// цели — хорошо (минус процента — зелёный), у расходов — наоборот.
 // Чистая прибыль = выручка − все расходы, кроме фондов владельца.
 import { revenueOf, factsOf, monthsBetween, monthEnd, weeksOf, monthOf } from './layer.js'
 
@@ -62,18 +65,26 @@ export function buildFp({ entries, et, R, period, revenueCats }) {
     }
     return mk(f, marginPlan * pctOf(f.key), marginFact * pctOf(f.key), actual, x?.ops ?? [], 'margin')
   })
+  const pctOfBase = (v, base) => (Math.abs(base) >= 1 ? v / base : null)
   const rows = variable.concat(rest).map((r) => {
     const dev = r.owner ? r.fact - r.plan : r.plan - r.fact
-    const basePlan = r.base === 'revenue' ? revenue : marginPlan
-    return { ...r, dev, devPct: Math.abs(basePlan) >= 1 ? dev / basePlan : null }
+    const goalPct = r.pct
+    const factPct = r.owner ? goalPct : pctOfBase(r.fact, r.base === 'revenue' ? revenue : marginFact)
+    const devPct = goalPct != null && factPct != null ? goalPct - factPct : null
+    return { ...r, dev, goalPct, factPct, devPct, goodPct: r.owner }
   })
   const sum = (pred, k) => rows.filter(pred).reduce((a, r) => a + r[k], 0)
   const costs = (k) => sum((r) => !r.owner, k)
   // Остаток — как в таблице: благотворительность внутри дивидендов, в остаток не вычитается.
   const ownerNoCharity = (k) => sum((r) => r.owner && r.key !== 'charity', k)
-  const line = (plan, fact, base = revenue) => ({ plan, fact, dev: fact - plan, devPct: Math.abs(base) >= 1 ? (fact - plan) / base : null })
   const netPlan = revenue - costs('plan')
   const netFact = revenue - costs('fact')
+  // Итоговая строка: % от выручки (ЦЕЛЬ — по плану), отклонение % = ЦЕЛЬ − факт; рост доли — хорошо.
+  const line = (plan, fact, withPct = true) => {
+    const goalPct = withPct ? pctOfBase(plan, revenue) : null
+    const factPct = withPct ? pctOfBase(fact, revenue) : null
+    return { plan, fact, dev: fact - plan, goalPct, factPct, devPct: goalPct != null && factPct != null ? goalPct - factPct : null, goodPct: true }
+  }
   // Дыры: перерасходы по расходам (не фонды владельца), сверху вниз — прямые важнее постоянных.
   const holes = rows
     .filter((r) => !r.owner && r.dev < -0.5)
@@ -83,13 +94,13 @@ export function buildFp({ entries, et, R, period, revenueCats }) {
     from,
     to,
     prorate,
-    revenue: { ...line(revenue, revenue), gross: rev.gross, acquiring: rev.acquiring, ops: rev.ops },
+    revenue: { ...line(revenue, revenue, false), gross: rev.gross, acquiring: rev.acquiring, ops: rev.ops },
     rows,
     margin: line(marginPlan, marginFact),
     netProfit: line(netPlan, netFact),
     profitability: { plan: div(netPlan, revenue), fact: div(netFact, revenue) },
-    remainder: line(netPlan - ownerNoCharity('plan'), netFact - ownerNoCharity('fact')),
-    owner: line(sum((r) => r.owner, 'plan'), sum((r) => r.owner, 'fact')),
+    remainder: line(netPlan - ownerNoCharity('plan'), netFact - ownerNoCharity('fact'), false),
+    owner: line(sum((r) => r.owner, 'plan'), sum((r) => r.owner, 'fact'), false),
     holes,
     unassigned: facts.unassigned,
     refunds: facts.refunds,
