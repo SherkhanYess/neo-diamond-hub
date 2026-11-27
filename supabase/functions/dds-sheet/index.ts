@@ -13,7 +13,7 @@ import { sheetMonth, fpMonth, fpWeeks } from '../_shared/finance/sheet.js'
 import { buildEntries, revenueOf } from '../_shared/finance/layer.js'
 import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
-import { buildDaily, dialogOf } from '../_shared/analytics/daily.js'
+import { buildDaily, dialogOf, paidSplit } from '../_shared/analytics/daily.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
@@ -70,11 +70,18 @@ const shift = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3600000
 async function analytics(db: any, from: string, fin: any) {
   const now = new Date(Date.now() + 5 * 3600000)
   const today = now.toISOString().slice(0, 10)
-  // Факт оплат (владелец 27.11) — выручка ФП по дням: деньги от клиентов по дате оплаты минус эквайринг
-  // (revenueOf). Итог месяца совпадает с выручкой ФП/ДДС. Постоянных пока не отличить — всё в новые.
+  // Деньги от клиентов по дням (владелец 27.11) = выручка ФП (revenueOf: по дате оплаты, минус эквайринг),
+  // разделённая на факт оплат и доплаты (paidSplit): доплата — не первый платёж клиента по заказу Adesk.
   const { data: fs } = await db.from('fin_settings').select('config').eq('id', 1).maybeSingle()
   const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
   const entries = buildEntries(fin.txs, fin.R, { okladFor: (p: any, m: string) => fin.okladFor(m)?.get(fin.R.itemById.get(p.item_id)?.key) })
+  // Первый платёж по каждому заказу — за всю историю Adesk (с июля 2026), а не только за выгружаемые месяцы.
+  const firstTx = new Map<number, number>()
+  for (const t of await all(db, 'adesk_transactions', 'id, project_id, date, is_planned', (q) =>
+    q.eq('type', 1).eq('is_transfer', false).in('category_id', revenueCats).not('project_id', 'is', null).order('date').order('id'))) {
+    if (t.is_planned) continue
+    if (!firstTx.has(Number(t.project_id))) firstTx.set(Number(t.project_id), t.id)
+  }
   const [sources, converters, stagesAll] = await Promise.all([
     all(db, 'demand_sources', 'id, name, brand_id', (q) => q.eq('brand_id', ND)),
     all(db, 'converters', 'id, name, demand_source_id, brand_id', (q) => q.eq('brand_id', ND)),
@@ -147,12 +154,15 @@ async function analytics(db: any, from: string, fin: any) {
       ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),
     ]
     const paid = new Map<string, number>()
+    const extra = new Map<string, number>()
     for (let d = 1; d <= 31; d++) {
       const date = `${month}-${String(d).padStart(2, '0')}`
       if (date.slice(0, 7) !== month || date > today || new Date(`${date}T00:00:00Z`).getUTCMonth() + 1 !== m) continue
-      paid.set(date, Math.round(revenueOf(entries, date, date, revenueCats).sum * 100) / 100)
+      const split = paidSplit(revenueOf(entries, date, date, revenueCats).ops, firstTx)
+      paid.set(date, split.paid)
+      extra.set(date, split.extra)
     }
-    out.push(buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid }))
+    out.push(buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid, extra }))
   }
   return { ok: true, generated: new Date().toISOString(), months: out }
 }

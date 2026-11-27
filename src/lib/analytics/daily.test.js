@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildDaily, monthDays, dialogOf } from './daily.js'
+import { buildDaily, monthDays, dialogOf, paidSplit } from './daily.js'
 
 const IG = 'src-ig'
 const GIS = 'src-gis'
@@ -105,6 +105,19 @@ describe('Аналитика дохода по дням', () => {
     expect(f(NEW).byDay['2026-11-02']).toBe(500000)
     expect(f(NEW).byDay['2026-11-05']).toBeNull()
     expect(f(OLD).total).toBe(0)
+  })
+  it('факт оплат и доплаты: первый платёж по заказу, наличие и без заказа — факт; следующие по заказу — доплата', () => {
+    const first = new Map([[10, 1]])
+    const s = paidSplit([
+      { id: 1, project_id: 10, project_type: 'deal', part: 300000 }, // первый по заказу 10
+      { id: 2, project_id: 10, project_type: 'deal', part: 200000 }, // доплата
+      { id: 3, project_id: 20, project_type: 'product_deal', part: 150000 }, // наличие
+      { id: 4, project_id: null, part: 50000 }, // без заказа
+      { id: 5, project_id: null, part: -1500 }, // эквайринг
+    ], first)
+    expect(s).toEqual({ paid: 498500, extra: 200000 })
+    const R5 = buildDaily({ month: '2026-11', today: '2026-11-04', deals: [], events: [], stages, spend: [], dialogs: [], groups, extra: new Map([['2026-11-03', 200000]]) })
+    expect(R5.rows.find((r) => r.section === 'производство' && r.match === 'сумма доплат').total).toBe(200000)
   })
   it('постоянные: исходящий — первыми написали мы; ответ — состоявшийся; продажи и чек', () => {
     expect(at(OLD, 'кол-во исходящих диалогов').total).toBe(1)

@@ -8,8 +8,10 @@
 // (DIALOG_REPLIES, dialogOf.replies), считается в день заявки — только заявки этого месяца; процент
 // игнора — формула листа 1 − диалоги / заявки (всё, что не состоявшийся диалог, — игнор);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
-// Факт оплат (владелец 27.11) — деньги от клиентов по дню оплаты = выручка ФП (paid, считает dds-sheet);
-// постоянных в оплатах пока не отличить (нет связки Adesk ↔ amoCRM) — всё в новых, у постоянных 0.
+// Деньги от клиентов по дню оплаты (владелец 27.11) делятся на две строки, вместе = выручка ФП:
+//   «сумма факт оплат» — первый платёж по заказу Adesk, продажа из наличия, платёж без заказа, минус эквайринг;
+//   «сумма доплат» (производство) — второй и следующие платежи по тому же заказу (paidSplit).
+// Постоянных в оплатах пока не отличить (нет связки Adesk ↔ amoCRM) — всё в новых, у постоянных 0.
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, маржа, производство.
 
@@ -78,7 +80,24 @@ export function monthDays(month) {
  * @param groups { instagram, gis, none } — id источников; { site: [id], wa: [id], profile: [id] } — конвертеры Instagram
  * @returns { month, title, days, rows: [{ section, parent, match, kind, total, byDay }] }
  */
-export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map() }) {
+/**
+ * Деньги дня → { paid, extra }: факт оплат и доплаты.
+ * @param ops   операции выручки дня (revenueOf(...).ops: транзакция Adesk и part; part < 0 — эквайринг)
+ * @param firstTx Map проект → id первого платежа клиента по нему (за всю историю)
+ */
+export function paidSplit(ops, firstTx) {
+  let paid = 0
+  let extra = 0
+  for (const o of ops) {
+    const v = Number(o.part) || 0
+    const later = v > 0 && o.project_type === 'deal' && o.project_id && firstTx.has(Number(o.project_id)) && firstTx.get(Number(o.project_id)) !== o.id
+    if (later) extra += v
+    else paid += v
+  }
+  return { paid: Math.round(paid * 100) / 100, extra: Math.round(extra * 100) / 100 }
+}
+
+export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map(), extra = new Map() }) {
   const days = monthDays(month)
   const live = new Set(days.filter((d) => d <= today))
   const inMonth = (d) => d && d.slice(0, 7) === month && live.has(d)
@@ -229,5 +248,8 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   ratio(OLD, null, 'средний чек', 'money', P.revenue, P.sales)
   row(OLD, null, 'сумма продаж', 'money', P.revenue)
   row(OLD, null, 'сумма факт оплат', 'money', counter())
+  const extraDays = counter()
+  for (const [d, v] of extra) add(extraDays, d, v)
+  row('производство', null, 'сумма доплат', 'money', extraDays)
   return { month, title: MONTHS[Number(month.slice(5, 7)) - 1], days, rows }
 }

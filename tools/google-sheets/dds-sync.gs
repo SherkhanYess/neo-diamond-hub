@@ -542,7 +542,8 @@ function anCalc(R) {
   const B = 'кол-во бюджета'
   const L = 'кол-во заявок'
   const add = (rs) => (rs.every(Boolean) ? '=' + rs.map((r) => `R${r}C`).join('+') : '')
-  const div = (a, b) => (a && b ? `=R${a}C/R${b}C` : '')
+  // Деление без #DIV/0! (владелец 27.11: «чтобы таблица была чистой»): IFERROR с одним аргументом — пусто.
+  const div = (a, b) => (a && b ? `=IFERROR(R${a}C/R${b}C)` : '')
   const bud = R(N, B)
   const igL = R(N, 'Инстаграм', L)
   const ttL = R(N, 'ТикТок', L)
@@ -555,7 +556,7 @@ function anCalc(R) {
   ]
   // Процент игнора (владелец 27.11) = доля заявок без состоявшегося диалога = 1 − диалоги / заявки.
   const dlg = R(N, 'кол-во состоявшихся диалогов')
-  rows.push([R(N, 'процент игнора'), dlg && R(N, L) ? `=1-R${dlg}C/R${R(N, L)}C` : '', 'pct', 'процент игнора'])
+  rows.push([R(N, 'процент игнора'), dlg && R(N, L) ? `=IFERROR(1-R${dlg}C/R${R(N, L)}C)` : '', 'pct', 'процент игнора'])
   const chain = (S, pairs) => {
     for (const [label, a, b, kind] of pairs) rows.push([R(S, label), div(R(S, a), R(S, b)), kind, `${S} / ${label}`])
   }
