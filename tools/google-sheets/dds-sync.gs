@@ -523,6 +523,14 @@ function syncAnalytics() {
         else sh.getRange(r, b.col).setValue(total)
         sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
       }
+      // Ручные строки (ТикТок эфиры, 2ГИС, маржа…): итог месяца =SUM своих дней. Блок, скопированный с
+      // месяца другой длины, суммировал бы не все дни — растягиваем SUM на весь блок.
+      for (let r = 3; r <= last; r++) {
+        const f = String(formulas[r - 1][0] || '')
+        const mm = f.match(/^=SUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)$/i)
+        if (!mm || Number(mm[2]) !== r || Number(mm[4]) !== r || calcRows.has(r)) continue
+        sh.getRange(r, b.col).setFormulaR1C1(`=SUM(R${r}C${b.col + 1}:R${r}C${b.col + n})`)
+      }
       // Расчётные строки: одна формула на итог месяца и каждый день (A1: E9/E21).
       const letters = Array.from({ length: width }, (_, i) => sh.getRange(1, b.col + i).getA1Notation().replace(/\d+/g, ''))
       for (const [r, formula, kind] of calc) {
