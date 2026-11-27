@@ -175,8 +175,9 @@ function norm(s) {
 //     и в плане, и в факте.
 // Блок месяца — 7 столбцов: название · План · ЦЕЛЬ % · Факт · % факта · Отклонения сумма · Отклонения
 // процент. Первый — «ОКТЯБРЬ» (E:K). Отклонение по смыслу: у расходов план − факт, у выручки, маржи,
-// остатка, прибыли и фондов владельца — факт − план; процент — всегда ЦЕЛЬ % − % факта (=G4-I4);
-// минус (хуже плана) — красный, плюс — зелёный.
+// остатка, прибыли и фондов владельца — факт − план; процент — всегда ЦЕЛЬ % − % факта (=G4-I4).
+// Цвет по смыслу: хуже плана — красный, лучше — зелёный (у % выручки, маржи, остатка, прибыли и фондов
+// владельца — наоборот: доля выше цели — хорошо).
 // Нового месяца нет — блок копируется с октября, проценты ЦЕЛИ берутся из столбца D на этот момент
 // (смена эталона старые месяцы не переписывает).
 const FP_SHEET_PREFIX = 'фп план'
@@ -355,6 +356,7 @@ function fpSync(grain, all) {
     sh.getRange(3, 3, last - 2, 1).setNumberFormat(MONEY)
     sh.getRange(3, 4, last - 2, 1).setNumberFormat(PCT)
     const red = []
+    const inv = [] // % отклонения выручки, маржи, остатка, прибыли, фондов владельца — цвет наоборот
     for (let c = FP_FIRST_COL; c < col; c += FP_W) {
       sh.getRange(3, c + 1, last - 2, 1).setNumberFormat(MONEY)
       sh.getRange(3, c + 2, last - 2, 1).setNumberFormat(PCT)
@@ -363,11 +365,18 @@ function fpSync(grain, all) {
       sh.getRange(3, c + 5, last - 2, 1).setNumberFormat(MONEY)
       sh.getRange(3, c + 6, last - 2, 1).setNumberFormat(PCT)
       red.push(sh.getRange(3, c + 5, last - 2, 2))
+      for (const r of goodRows) inv.push(sh.getRange(r, c + 6))
     }
     // Красный — отрицательное отклонение (правило пересобирается каждый раз, чужие правила не трогаем).
-    const mine = (rule) => rule.getRanges().some((rg) => rg.getRow() === 3 && FP_DEV.indexOf(String(sh.getRange(1, rg.getColumn()).getValue())) === 0)
+    const mine = (rule) => rule.getRanges().some((rg) => FP_DEV.indexOf(String(sh.getRange(1, rg.getColumn()).getValue())) >= 0)
     const rules = sh.getConditionalFormatRules().filter((rule) => !mine(rule))
-    // Знак отклонения уже по смыслу: минус — хуже плана (красный), плюс — лучше плана (зелёный).
+    // Сумма — знак уже по смыслу: минус — хуже плана (красный), плюс — лучше (зелёный). Процент — всегда
+    // ЦЕЛЬ % − % факта (владелец 27.11): у расходов плюс — хорошо, а у выручки, маржи, остатка, прибыли и
+    // фондов владельца доля выше цели — хорошо, поэтому их % красится наоборот (эти правила — первыми).
+    if (inv.length) {
+      rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.005).setBackground('#E06666').setRanges(inv).build())
+      rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.005).setBackground('#B6D7A8').setRanges(inv).build())
+    }
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.005).setBackground('#E06666').setRanges(red).build())
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.005).setBackground('#B6D7A8').setRanges(red).build())
     sh.setConditionalFormatRules(rules)
