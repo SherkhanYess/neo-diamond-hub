@@ -56,6 +56,7 @@ function syncDds() {
   syncFp() // лист «фп планфакт мес» — тем же запуском
   syncFpWeek() // и «фп план/факт неделя»
   syncAnalytics() // и «Аналитика дохода»
+  syncMonthStats() // и «Статистики мес»
 }
 
 function fmt(v) {
@@ -526,6 +527,88 @@ function syncAnalytics() {
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
     sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
     sh.getRange(1, 1).setNote(missing.length ? `Нет строки в листе:\n${missing.join('\n')}` : '')
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+// ================================================================== лист «Статистики мес»
+// Итоги месяцев (задача куратора 27.11: август, сентябрь, октябрь…) — из хаба, те же числа, что итог
+// месяца в «Аналитике дохода» (kind=analytics). Столбец месяца ищется по шапке («август»); нового
+// месяца нет — добавляется справа. Пишутся только строки ниже; ячейки с формулами не трогаем.
+const MS_SHEET = 'статистики мес'
+const MS_FROM = '2026-08'
+const MS_MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+const MS_N = 'новые клиенты'
+const MS_O = 'постоянные клиенты'
+// [раздел листа, строка листа, [[раздел хаба, строка хаба], …] — сумма]
+const MS_MAP = [
+  ['итого', 'кол-во продаж', [[MS_N, 'кол-во продаж - новые'], [MS_O, 'кол-во продаж - постоянные']]],
+  ['итого', 'сумма факт', [[MS_N, 'сумма продаж'], [MS_O, 'сумма продаж']]], // владелец: сумма продаж, не факт
+  [MS_N, 'кол-во бюджета', [[MS_N, 'кол-во бюджета']]],
+  [MS_N, 'кол-во рекламных объявлений', [[MS_N, 'кол-во рекламных объявлений']]],
+  [MS_N, 'кол-во заявок', [[MS_N, 'кол-во заявок']]],
+  [MS_N, 'кол-во состоявшихся диалогов', [[MS_N, 'кол-во состоявшихся диалогов']]],
+  [MS_N, 'кол-во квалифицированных лидов', [[MS_N, 'кол-во квалифицированных лидов']]],
+  [MS_N, 'кол-во назначенных примерок', [[MS_N, 'кол-во назначенных примерок']]],
+  [MS_N, 'кол-во состоявшихся примерок', [[MS_N, 'кол-во состоявшихся примерок']]],
+  [MS_N, 'кол-во продаж - новые', [[MS_N, 'кол-во продаж - новые']]],
+  [MS_N, 'сумма продаж', [[MS_N, 'сумма продаж']]],
+  [MS_N, 'сумма факт оплат', [[MS_N, 'сумма факт оплат']]],
+  [MS_O, 'кол-во продаж', [[MS_O, 'кол-во продаж - постоянные']]],
+  [MS_O, 'сумма', [[MS_O, 'сумма продаж']]],
+]
+
+function syncMonthStats() {
+  const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
+  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${MS_FROM}&kind=analytics`, { muteHttpExceptions: true })
+  const body = JSON.parse(res.getContentText())
+  if (!body.ok) throw new Error(`Хаб ответил: ${body.error || res.getResponseCode()}`)
+  const sh = SpreadsheetApp.getActive().getSheets().find((s) => norm(s.getName()) === MS_SHEET)
+  if (!sh) throw new Error('Нет листа «Статистики мес»')
+  const lock = LockService.getDocumentLock()
+  lock.waitLock(30000)
+  try {
+    const last = lastRowOf(sh)
+    const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
+    const SECTIONS = ['итого', MS_N, MS_O, 'производство', 'оффлайн точка', 'онлайн точка']
+    const sectionAt = (name) => labels.findIndex((l) => l.indexOf(name) === 0) + 1
+    const starts = SECTIONS.map(sectionAt).filter(Boolean).sort((a, b) => a - b)
+    const rowOf = (section, label) => {
+      const s = sectionAt(section)
+      if (!s) return 0
+      const end = (starts.find((x) => x > s) || last + 1) - 1
+      for (let r = s + 1; r <= end; r++) if (labels[r - 1].indexOf(norm(label)) === 0) return r
+      return 0
+    }
+    const missing = []
+    for (const m of body.months) {
+      const title = MS_MONTHS[Number(m.month.slice(5, 7)) - 1]
+      const lastCol = Math.max(sh.getLastColumn(), 2)
+      const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map((x) => norm(x))
+      let col = head.indexOf(title) + 1
+      if (!col) {
+        col = head.reduce((a, x, i) => (x ? i + 1 : a), 1) + 1
+        sh.getRange(1, col).setValue(title)
+      }
+      const formulas = sh.getRange(1, col, last, 1).getFormulas()
+      const hub = (section, match) => m.rows.find((x) => x.section === section && !x.parent && norm(x.match).indexOf(norm(match)) === 0)
+      for (const [section, label, parts] of MS_MAP) {
+        const r = rowOf(section, label)
+        if (!r) {
+          missing.push(`${section} / ${label}`)
+          continue
+        }
+        if (formulas[r - 1][0]) continue
+        const xs = parts.map(([s, mt]) => hub(s, mt))
+        if (xs.some((x) => !x)) continue
+        const v = xs.reduce((a, x) => a + (Number(x.total) || 0), 0)
+        sh.getRange(r, col).setValue(Math.round(v * 100) / 100).setNumberFormat('#,##0')
+      }
+    }
+    const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
+    sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
+    sh.getRange(1, 1).setNote(missing.length ? `Нет строки в листе:\n${[...new Set(missing)].join('\n')}` : '')
   } finally {
     lock.releaseLock()
   }
