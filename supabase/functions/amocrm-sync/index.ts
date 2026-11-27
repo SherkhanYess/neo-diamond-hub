@@ -12,6 +12,7 @@
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { adShort } from '../_shared/inquiry.js'
 import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
+import { matchClicks, WINDOW_SEC } from '../_shared/siteClick.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -173,6 +174,13 @@ async function loadContext(db: SupabaseClient, get: ReturnType<typeof amoClient>
       return out
     })(),
   ])
+  // Сделки, склеенные с кликом сайта по времени (0043): их метки — из кода клика.
+  const siteUtm = new Map<number, Record<string, string>>()
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data } = await db.from('site_clicks').select('lead_id, utm, at').eq('match', 'time').order('at').range(from, from + 999)
+    for (const c of data ?? []) if (c.utm) siteUtm.set(Number(c.lead_id), c.utm)
+    if (!data || data.length < 1000) break
+  }
   const adBrand = new Map(ads.map((a: any) => [a.external_id, a.brand_id]))
   const adByShort = new Map<string, string>()
   for (const a of ads) {
@@ -210,7 +218,7 @@ async function loadContext(db: SupabaseClient, get: ReturnType<typeof amoClient>
   }
   const stageByName = new Map(stages.map((s: any) => [s.name, s]))
   const defaultBrand = brands.find((b: any) => b.slug === 'neodiamond') ?? brands[0]
-  return { brands, branches, stages, tasks, sources, profileOfAmo, profileByName, named, stageByName, defaultBrand, adBrand, adByShort, get }
+  return { brands, branches, stages, tasks, sources, profileOfAmo, profileByName, named, stageByName, defaultBrand, adBrand, adByShort, siteUtm, get }
 }
 type Ctx = Awaited<ReturnType<typeof loadContext>>
 
@@ -265,7 +273,7 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
   // Ad id: Meta field, else utm_term (full id or the site code's 5-char short id).
   const metaAd = fieldText(lead, F.meta_ad_id)
   const term = fieldText(lead, F.utm_term)
-  const adId =
+  let adId =
     (metaAd && /^\d{6,}$/.test(metaAd) ? metaAd : null) ??
     (term && /^\d{6,}$/.test(term) ? term : null) ??
     (term && /^[0-9a-z]{5}$/.test(term) ? ctx.adByShort.get(term) || null : null)
@@ -291,7 +299,11 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
     const m = srcEnum ? cfg.lead_source_utm?.[srcEnum] : null
     if (m) Object.assign(utm, m)
     else if (adId) Object.assign(utm, { utm_source: 'instagram', utm_medium: 'ctwa' })
-    else {
+    else if (ctx.siteUtm?.has(lead.id)) {
+      // Код стёрли, но перед первым сообщением этот человек нажал WhatsApp на сайте (0043, siteClick.js).
+      Object.assign(utm, ctx.siteUtm.get(lead.id))
+      if (utm.utm_term && /^[0-9a-z]{5}$/.test(utm.utm_term)) adId = ctx.adByShort.get(utm.utm_term) || null
+    } else {
       // Ни кода, ни источника: канал первого входящего сообщения сделки.
       // Директ → «Профиль», WhatsApp → «Без источника / WhatsApp». В amoCRM не пишем.
       const first = evs
@@ -374,6 +386,99 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
   }
   const events = [...tl.first.entries()].map(([stage_id, v]) => ({ stage_id, entered_at: v.at }))
   return { deal, events }
+}
+
+// ------------------------------------------------------------------ site clicks
+// Клики «Открыть WhatsApp» на сайте (0043) → сделки без кода за последние дни (_shared/siteClick.js).
+// Время первого сообщения клиента — из crm_chat_events; у пары Wazzup переписка часто лежит на
+// двойнике (is_ignored, тот же контакт, ±60 с) — берём её оттуда.
+const SITE_DAYS = 3
+async function matchSiteClicks(db: SupabaseClient) {
+  const since = new Date(Date.now() - SITE_DAYS * 86400e3).toISOString()
+  const { data: clicks, error: ce } = await db
+    .from('site_clicks')
+    .select('id, at, showroom, code, utm, visitor_id, session_id')
+    .is('lead_id', null)
+    .gte('at', new Date(Date.parse(since) - WINDOW_SEC * 1000).toISOString())
+  if (ce) throw new Error(`site_clicks: ${ce.message}`)
+  if (!clicks?.length) return { clicks: 0 }
+  const { data: rows, error: de } = await db
+    .from('deals')
+    .select('crm_id, contact_id, created_at, is_ignored, utm_source, utm_medium, site_click_id')
+    .gte('created_at', since)
+    .or('and(utm_source.eq.none,utm_medium.eq.whatsapp),utm_medium.eq.site')
+  if (de) throw new Error(`deals: ${de.message}`)
+  const all = rows ?? []
+  const live = all.filter((d: any) => !d.is_ignored && !d.site_click_id)
+  if (!live.length) return { clicks: clicks.length, deals: 0 }
+  // Двойники Wazzup считаемых сделок — тоже с метками «без кода», ищем среди всех за период.
+  const twins = new Map<string, string>()
+  for (const t of all) {
+    if (!t.is_ignored || !t.contact_id) continue
+    const k = live.find((d: any) => d.contact_id === t.contact_id && Math.abs(Date.parse(d.created_at) - Date.parse(t.created_at)) <= 60000)
+    if (k) twins.set(String(t.crm_id), String(k.crm_id))
+  }
+  const ids = [...live.map((d: any) => Number(d.crm_id)), ...[...twins.keys()].map(Number)]
+  const first = new Map<string, { at: string; origin: string }>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await db
+      .from('crm_chat_events')
+      .select('lead_id, at, origin')
+      .in('lead_id', ids.slice(i, i + 200))
+      .eq('dir', 'in')
+      .order('at')
+    for (const e of data ?? []) {
+      const k = twins.get(String(e.lead_id)) ?? String(e.lead_id)
+      const f = first.get(k)
+      if (!f || e.at < f.at) first.set(k, { at: e.at, origin: e.origin })
+    }
+  }
+  const codes = new Map<string, string>()
+  const coded = live.filter((d: any) => d.utm_medium === 'site').map((d: any) => Number(d.crm_id))
+  if (coded.length) {
+    const { data } = await db.from('crm_inquiries').select('lead_id, code').in('lead_id', coded).eq('kind', 'site')
+    for (const q of data ?? []) codes.set(String(q.lead_id), q.code)
+  }
+  // Сделка сайта без записи кода (намёк, ручная правка) в склейке не участвует.
+  const input = live
+    .filter((d: any) => first.has(String(d.crm_id)) && (d.utm_medium === 'whatsapp' || codes.has(String(d.crm_id))))
+    .map((d: any) => ({
+      crm_id: String(d.crm_id),
+      first_in: first.get(String(d.crm_id))!.at,
+      origin: first.get(String(d.crm_id))!.origin,
+      code: d.utm_medium === 'site' ? codes.get(String(d.crm_id))! : null,
+    }))
+  const r = matchClicks(input, clicks)
+  for (const l of r.links) {
+    const { error } = await db.from('site_clicks').update({ lead_id: l.lead_id, match: l.match, gap_sec: l.gap_sec }).eq('id', l.id).is('lead_id', null)
+    if (error) throw new Error(`site_clicks link: ${error.message}`)
+  }
+  let time = 0
+  let maybe = 0
+  for (const d of r.deals) {
+    if (d.site_match === 'time') {
+      const u = d.utm ?? {}
+      const { error } = await db
+        .from('deals')
+        .update({
+          site_click_id: d.site_click_id,
+          site_match: 'time',
+          converter_id: null,
+          utm_source: u.utm_source ?? null,
+          utm_medium: u.utm_medium ?? null,
+          utm_campaign: u.utm_campaign ?? null,
+          utm_content: u.utm_content ?? null,
+          utm_term: u.utm_term ?? null,
+        })
+        .eq('crm_id', d.crm_id)
+      if (error) throw new Error(`deals site: ${error.message}`)
+      time++
+    } else {
+      await db.from('deals').update({ site_match: 'maybe' }).eq('crm_id', d.crm_id).is('site_click_id', null)
+      maybe++
+    }
+  }
+  return { clicks: clicks.length, deals: input.length, code: r.links.filter((l) => l.match === 'code').length, time, maybe }
 }
 
 // Дубли Wazzup (_shared/wazzupPair.js): «Заявка от (…)» с тегом WZ и «Сделка #ID» одного контакта,
@@ -610,6 +715,12 @@ Deno.serve(async (req) => {
     // Пачки перезагрузки WhatsApp (0042): 15+ сделок за ±5 мин — не новые заявки.
     const { data: reload } = await db.rpc('mark_reload_bursts', { days: 7 })
     if (reload) Object.assign(stats, { reload })
+    // Клики сайта без кода → сделки по времени (0043). Ошибка здесь не должна ронять синхронизацию.
+    try {
+      Object.assign(stats, { site: await matchSiteClicks(db) })
+    } catch (e) {
+      Object.assign(stats, { site_error: (e as Error).message.slice(0, 200) })
+    }
     await db
       .from('integrations')
       .update({
