@@ -175,7 +175,7 @@ function norm(s) {
 //     и в плане, и в факте.
 // Блок месяца — 7 столбцов: название · План · ЦЕЛЬ % · Факт · % факта · Отклонения сумма · Отклонения
 // процент. Первый — «ОКТЯБРЬ» (E:K). Отклонение по смыслу: у расходов план − факт, у выручки, маржи,
-// остатка, прибыли и фондов владельца — факт − план; процент — ЦЕЛЬ % − % факта (как суммы);
+// остатка, прибыли и фондов владельца — факт − план; процент — всегда ЦЕЛЬ % − % факта (=G4-I4);
 // минус (хуже плана) — красный, плюс — зелёный.
 // Нового месяца нет — блок копируется с октября, проценты ЦЕЛИ берутся из столбца D на этот момент
 // (смена эталона старые месяцы не переписывает).
@@ -245,8 +245,6 @@ function fpSync(grain, all) {
         if (typeof cV[r - 1][0] === 'number' && labels[r - 1]) subRows.push([r, fr])
       }
     }
-    // База процента: прямые и итоги по выручке — от выручки, остальное — от маржи.
-    const revBase = new Set(variableRows.concat([R.revenue, R.variable, R.margin, R.profit, R.rest]))
     // Итоги, куда входят фонды владельца (Суммы расчетов, Расходы управления), — без отклонений:
     // растут вместе с маржой, «хорошо/плохо» у них не определить.
     const cA = sh.getRange(1, 3, last, 1).getFormulas()
@@ -336,21 +334,14 @@ function fpSync(grain, all) {
         sh.getRange(r, F).setFormulaR1C1(`=R${fr}C*RC3/R${fr}C3`)
         sh.getRange(r, I).setFormulaR1C1(`=RC[-1]/R${R.margin}C[-1]`)
       }
-      // Отклонения по смыслу: у расходов план − факт, у выручки, маржи, остатка, прибыли и фондов
-      // владельца — факт − план. Процент (владелец 27.11, «как суммы»): ячейка ЦЕЛЬ % минус ячейка
-      // % факта (50% − 40% = 10%), знак как у суммы. Нет ЦЕЛИ в строке (люди, города, подписки,
-      // итоги) или нет % факта (остаток) — % плана = План ÷ база плана, % факта = Факт ÷ база факта.
+      // Отклонение суммой по смыслу: у расходов план − факт, у выручки, маржи, остатка, прибыли и
+      // фондов владельца — факт − план. Процент (владелец 27.11, «просто =G4-I4») — во всех строках
+      // ячейка ЦЕЛЬ % минус ячейка % факта, без исключений.
       sh.getRange(1, col + 5, 1, 2).setValues([FP_DEV])
-      const gV = sh.getRange(1, col + 2, last, 1).getValues()
-      const gF = sh.getRange(1, col + 2, last, 1).getFormulas()
       for (const r of devRows) {
         const good = goodRows.indexOf(r) >= 0
-        const b = revBase.has(r) ? R.revenue : R.margin
-        const hasGoal = r !== R.rest && (gF[r - 1][0] || typeof gV[r - 1][0] === 'number')
-        const planPct = hasGoal ? 'RC[-4]' : `RC[-5]/R${b}C[-5]`
-        const factPct = hasGoal ? 'RC[-2]' : `RC[-3]/R${b}C[-3]`
         sh.getRange(r, col + 5).setFormulaR1C1(good ? '=RC[-2]-RC[-4]' : '=RC[-4]-RC[-2]')
-        sh.getRange(r, col + 6).setFormulaR1C1(good ? `=${factPct}-${planPct}` : `=${planPct}-${factPct}`)
+        sh.getRange(r, col + 6).setFormulaR1C1('=RC[-4]-RC[-2]')
       }
       for (const r of noDev) sh.getRange(r, col + 5, 1, 2).clearContent()
       sh.getRange(1, col).setNote(`Факт из Adesk (хаб) · обновлено ${when}${m.partial ? ` · ${grain === 'week' ? 'неделя' : 'месяц'} идёт, по ${m.to.slice(8, 10)}.${m.to.slice(5, 7)}` : ''}`)
