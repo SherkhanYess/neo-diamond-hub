@@ -4,8 +4,9 @@
 // Новые клиенты — первичная продажа (не повторная), без двойников; заявки и этапы — только первое
 // обращение клиента (is_unique), как в отчётах хаба. Постоянные — повторная продажа.
 // Даты — по Алматы. Этапы — по дню, когда сделка их прошла; продажи — по дню продажи.
-// Состоявшийся диалог — клиент ответил после сообщения менеджера (не автоответа; dialogOf);
-// процент игнора — доля заявок дня, где мы написали, а клиент не ответил вообще (по дню заявки);
+// Состоявшийся диалог (владелец 27.11) — клиент ответил нам 3 раза и больше «в шахматном порядке»
+// (DIALOG_REPLIES, dialogOf.replies), считается в день заявки — только заявки этого месяца; процент
+// игнора — формула листа 1 − диалоги / заявки (всё, что не состоявшийся диалог, — игнор);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, факт оплат, маржа, производство.
@@ -14,12 +15,20 @@ const day = (ts) => (ts ? new Date(Date.parse(ts) + 5 * 3600000).toISOString().s
 const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ', 'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ']
 
 /**
+ * Сколько ответов клиента нужно для состоявшегося диалога (владелец 27.11.2026, как «звонок от 30 секунд»).
+ * Ответ — сообщения клиента после нашего сообщения; несколько подряд — один ответ; его первое сообщение
+ * (до нашего) — не ответ. «Ок, спасибо, подумаю» — 1–2 ответа; по ноябрю 3+ ответа — 35% заявок и 94% квалов.
+ */
+export const DIALOG_REPLIES = 3
+
+/**
  * Диалог сделки по её сообщениям чата [{ at, dir: 'in'|'out' }] (владелец 25.11: считать только ответ
  * на сообщение менеджера). amoCRM не помечает автоответы, поэтому: исходящее не позже autoSec после
  * сообщения клиента или следом за другим автоответом — автоответ (бот отвечает сразу), иначе — менеджер.
  * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него,
  *   any_out — первое наше сообщение (и автоответ), any_reply — клиент вообще ответил после него,
- *   n_in — сколько сообщений написал клиент }
+ *   n_in — сколько сообщений написал клиент, replies — сколько раз клиент ответил на наши сообщения
+ *   (смена «мы → клиент»; бот и менеджер — одинаково «мы») }
  */
 export function dialogOf(messages, autoSec = 30) {
   const ms = [...messages].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
@@ -30,8 +39,12 @@ export function dialogOf(messages, autoSec = 30) {
   let any_out = null
   let any_reply = false
   let n_in = 0
+  let replies = 0
+  let last = null
   for (const m of ms) {
     const t = Date.parse(m.at)
+    if (m.dir === 'in' && last === 'out') replies++
+    last = m.dir
     if (m.dir === 'in') {
       n_in++
       first_in ??= m.at
@@ -45,7 +58,7 @@ export function dialogOf(messages, autoSec = 30) {
     if (!auto) first_out ??= m.at
     prev = { t, kind: auto ? 'auto' : 'mgr' }
   }
-  return { first_in, first_out, reply_at, any_out, any_reply, n_in }
+  return { first_in, first_out, reply_at, any_out, any_reply, n_in, replies }
 }
 
 export function monthDays(month) {
@@ -151,10 +164,11 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
       add(F.sales, day(d.sale_at))
       add(F.revenue, day(d.sale_at), Number(d.revenue) || 0)
     }
-    if (!d.is_repeat && !isNew(d)) continue
+    if (!d.is_repeat && !isLead(d)) continue
     const g = dialogOf.get(String(d.crm_id))
     if (!g) continue
-    add(F.dialogs, day(g.reply_at))
+    // В день заявки, только сделки месяца: «диалоги / заявки» — об одних и тех же сделках.
+    if ((g.replies || 0) >= DIALOG_REPLIES) add(F.dialogs, day(d.created_at))
     if (d.is_repeat && g.first_out && (!g.first_in || g.first_out <= g.first_in)) add(F.out, day(g.first_out))
   }
 

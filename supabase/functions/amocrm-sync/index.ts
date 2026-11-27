@@ -392,23 +392,39 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
 // Клики «Открыть WhatsApp» на сайте (0043) → сделки без кода за последние дни (_shared/siteClick.js).
 // Время первого сообщения клиента — из crm_chat_events; у пары Wazzup переписка часто лежит на
 // двойнике (is_ignored, тот же контакт, ±60 с) — берём её оттуда.
-const SITE_DAYS = 3
+// 30 дней: клики прошлых дней сайт досылает, когда открывают аналитику в админке.
+const SITE_DAYS = 30
+async function pages(q: (from: number, to: number) => any) {
+  const out: any[] = []
+  for (let from = 0; from < 100000; from += 1000) {
+    const { data, error } = await q(from, from + 999)
+    if (error) throw new Error(error.message)
+    out.push(...(data ?? []))
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
 async function matchSiteClicks(db: SupabaseClient) {
   const since = new Date(Date.now() - SITE_DAYS * 86400e3).toISOString()
-  const { data: clicks, error: ce } = await db
-    .from('site_clicks')
-    .select('id, at, showroom, code, utm, visitor_id, session_id')
-    .is('lead_id', null)
-    .gte('at', new Date(Date.parse(since) - WINDOW_SEC * 1000).toISOString())
-  if (ce) throw new Error(`site_clicks: ${ce.message}`)
-  if (!clicks?.length) return { clicks: 0 }
-  const { data: rows, error: de } = await db
-    .from('deals')
-    .select('crm_id, contact_id, created_at, is_ignored, utm_source, utm_medium, site_click_id')
-    .gte('created_at', since)
-    .or('and(utm_source.eq.none,utm_medium.eq.whatsapp),utm_medium.eq.site')
-  if (de) throw new Error(`deals: ${de.message}`)
-  const all = rows ?? []
+  const clicks = await pages((a, b) =>
+    db
+      .from('site_clicks')
+      .select('id, at, showroom, code, utm, visitor_id, session_id')
+      .is('lead_id', null)
+      .gte('at', new Date(Date.parse(since) - WINDOW_SEC * 1000).toISOString())
+      .order('at')
+      .range(a, b),
+  )
+  if (!clicks.length) return { clicks: 0 }
+  const all = await pages((a, b) =>
+    db
+      .from('deals')
+      .select('crm_id, contact_id, created_at, is_ignored, utm_source, utm_medium, site_click_id')
+      .gte('created_at', since)
+      .or('and(utm_source.eq.none,utm_medium.eq.whatsapp),utm_medium.eq.site')
+      .order('crm_id')
+      .range(a, b),
+  )
   const live = all.filter((d: any) => !d.is_ignored && !d.site_click_id)
   if (!live.length) return { clicks: clicks.length, deals: 0 }
   // Двойники Wazzup считаемых сделок — тоже с метками «без кода», ищем среди всех за период.
@@ -421,12 +437,7 @@ async function matchSiteClicks(db: SupabaseClient) {
   const ids = [...live.map((d: any) => Number(d.crm_id)), ...[...twins.keys()].map(Number)]
   const first = new Map<string, { at: string; origin: string }>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await db
-      .from('crm_chat_events')
-      .select('lead_id, at, origin')
-      .in('lead_id', ids.slice(i, i + 200))
-      .eq('dir', 'in')
-      .order('at')
+    const { data } = await db.from('crm_lead_first_in').select('lead_id, at, origin').in('lead_id', ids.slice(i, i + 200))
     for (const e of data ?? []) {
       const k = twins.get(String(e.lead_id)) ?? String(e.lead_id)
       const f = first.get(k)
