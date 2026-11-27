@@ -97,6 +97,15 @@ describe('Аналитика дохода по дням', () => {
     expect(ig.byDay['2026-11-03']).toBe(1)
     expect(ig.total).toBe(0.5)
   })
+  it('факт оплат: деньги по дню оплаты — в новых, у постоянных 0; после сегодня пусто', () => {
+    const R4 = buildDaily({ month: '2026-11', today: '2026-11-04', deals: [], events: [], stages, spend: [], dialogs: [], groups,
+      paid: new Map([['2026-11-02', 500000], ['2026-11-03', 120000]]) })
+    const f = (sec) => R4.rows.find((r) => r.section === sec && r.match === 'сумма факт оплат')
+    expect(f(NEW).total).toBe(620000)
+    expect(f(NEW).byDay['2026-11-02']).toBe(500000)
+    expect(f(NEW).byDay['2026-11-05']).toBeNull()
+    expect(f(OLD).total).toBe(0)
+  })
   it('постоянные: исходящий — первыми написали мы; ответ — состоявшийся; продажи и чек', () => {
     expect(at(OLD, 'кол-во исходящих диалогов').total).toBe(1)
     expect(at(OLD, 'кол-во состоявшихся диалогов').total).toBe(2)

@@ -8,8 +8,10 @@
 // (DIALOG_REPLIES, dialogOf.replies), считается в день заявки — только заявки этого месяца; процент
 // игнора — формула листа 1 − диалоги / заявки (всё, что не состоявшийся диалог, — игнор);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
+// Факт оплат (владелец 27.11) — деньги от клиентов по дню оплаты = выручка ФП (paid, считает dds-sheet);
+// постоянных в оплатах пока не отличить (нет связки Adesk ↔ amoCRM) — всё в новых, у постоянных 0.
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
-// база постоянных клиентов, факт оплат, маржа, производство.
+// база постоянных клиентов, маржа, производство.
 
 const day = (ts) => (ts ? new Date(Date.parse(ts) + 5 * 3600000).toISOString().slice(0, 10) : null)
 const MONTHS = ['ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ', 'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ']
@@ -76,7 +78,7 @@ export function monthDays(month) {
  * @param groups { instagram, gis, none } — id источников; { site: [id], wa: [id], profile: [id] } — конвертеры Instagram
  * @returns { month, title, days, rows: [{ section, parent, match, kind, total, byDay }] }
  */
-export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups }) {
+export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map() }) {
   const days = monthDays(month)
   const live = new Set(days.filter((d) => d <= today))
   const inMonth = (d) => d && d.slice(0, 7) === month && live.has(d)
@@ -214,6 +216,9 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   row(NEW, null, 'кол-во продаж - новые клиенты', 'count', N.sales)
   ratio(NEW, null, 'средний чек', 'money', N.revenue, N.sales)
   row(NEW, null, 'сумма продаж', 'money', N.revenue)
+  const paidNew = counter()
+  for (const [d, v] of paid) add(paidNew, d, v)
+  row(NEW, null, 'сумма факт оплат', 'money', paidNew)
   row(OLD, null, 'кол-во исходящих диалогов', 'count', P.out)
   ratio(OLD, null, 'конверсия из исходящего в состоявшийся диалог', 'pct', P.dialogs, P.out)
   row(OLD, null, 'кол-во состоявшихся диалогов', 'count', P.dialogs)
@@ -223,5 +228,6 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   row(OLD, null, 'кол-во продаж - постоянные клиенты', 'count', P.sales)
   ratio(OLD, null, 'средний чек', 'money', P.revenue, P.sales)
   row(OLD, null, 'сумма продаж', 'money', P.revenue)
+  row(OLD, null, 'сумма факт оплат', 'money', counter())
   return { month, title: MONTHS[Number(month.slice(5, 7)) - 1], days, rows }
 }

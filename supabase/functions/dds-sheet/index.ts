@@ -10,7 +10,7 @@ import { prepareRules } from '../_shared/finance/classify.js'
 import { buildDds } from '../_shared/finance/dds.js'
 import { versionFor, okladOf } from '../_shared/finance/level.js'
 import { sheetMonth, fpMonth, fpWeeks } from '../_shared/finance/sheet.js'
-import { buildEntries } from '../_shared/finance/layer.js'
+import { buildEntries, revenueOf } from '../_shared/finance/layer.js'
 import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
 import { buildDaily, dialogOf } from '../_shared/analytics/daily.js'
@@ -67,9 +67,14 @@ const ND = '20000000-0000-0000-0000-000000000001'
 const shift = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3600000).toISOString()
 
 /** «Аналитика дохода»: месяцы с from по текущий, по дням (Алматы). */
-async function analytics(db: any, from: string) {
+async function analytics(db: any, from: string, fin: any) {
   const now = new Date(Date.now() + 5 * 3600000)
   const today = now.toISOString().slice(0, 10)
+  // Факт оплат (владелец 27.11) — выручка ФП по дням: деньги от клиентов по дате оплаты минус эквайринг
+  // (revenueOf). Итог месяца совпадает с выручкой ФП/ДДС. Постоянных пока не отличить — всё в новые.
+  const { data: fs } = await db.from('fin_settings').select('config').eq('id', 1).maybeSingle()
+  const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
+  const entries = buildEntries(fin.txs, fin.R, { okladFor: (p: any, m: string) => fin.okladFor(m)?.get(fin.R.itemById.get(p.item_id)?.key) })
   const [sources, converters, stagesAll] = await Promise.all([
     all(db, 'demand_sources', 'id, name, brand_id', (q) => q.eq('brand_id', ND)),
     all(db, 'converters', 'id, name, demand_source_id, brand_id', (q) => q.eq('brand_id', ND)),
@@ -141,7 +146,13 @@ async function analytics(db: any, from: string) {
       ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id, ad_id: r.ad_entity_id })),
       ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),
     ]
-    out.push(buildDaily({ month, today, deals, events, stages, spend, dialogs, groups }))
+    const paid = new Map<string, number>()
+    for (let d = 1; d <= 31; d++) {
+      const date = `${month}-${String(d).padStart(2, '0')}`
+      if (date.slice(0, 7) !== month || date > today || new Date(`${date}T00:00:00Z`).getUTCMonth() + 1 !== m) continue
+      paid.set(date, Math.round(revenueOf(entries, date, date, revenueCats).sum * 100) / 100)
+    }
+    out.push(buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid }))
   }
   return { ok: true, generated: new Date().toISOString(), months: out }
 }
@@ -155,42 +166,8 @@ Deno.serve(async (req) => {
   // свой эталон: принимаем и игнорируем, чтобы лист не перезаписал хаб.
   if (req.method === 'POST') return json({ ok: true, ignored: 'эталон ведётся в хабе' })
   try {
-    if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from))
-    const [funds, items, rules, people, accounts, categories, levels, integ, etRow] = await Promise.all([
-      all(db, 'fin_funds', '*'),
-      all(db, 'fin_items', '*'),
-      all(db, 'fin_rules', '*'),
-      all(db, 'fin_people', '*'),
-      all(db, 'adesk_accounts', 'id, name, kind'),
-      all(db, 'adesk_categories', 'id, name'),
-      all(db, 'fin_levels', 'id, status, valid_from, created_at, inputs'),
-      db.from('integrations').select('config, last_ok_at').eq('key', 'adesk').single(),
-      db.from('fin_etalon').select('inputs, months').eq('id', 1).maybeSingle(),
-    ])
-    // Эталон хаба (мастер): оклады по людям — из него; нет его — из расчёта по средним (подсказка).
-    const et = etRow.data ? computeEtalon(etRow.data.inputs, etRow.data.months) : null
-    const sheetOkl = okladsFromEtalon(et)
-    const okladFor = (m: string) => (sheetOkl.size ? sheetOkl : okladOf(versionFor(levels, m)))
-    const special = integ.data?.config?.special
-    const R = prepareRules({ funds, items, rules, people, accounts, categories, ...(special ? { special } : {}) })
-    const txs = await all(
-      db,
-      'adesk_transactions',
-      'id, date, related_date, type, amount, amount_kzt, account_id, category_id, project_id, is_transfer, description, contractor, is_planned, confirm_accrual, parts',
-      // ДДС — только проведённые; ФП — и плановые с подтверждённым начислением (по дате начисления).
-      (q) => q.gte('date', `${prevMonthStart(from)}`).order('date').order('id'),
-    )
-    const pids = [...new Set(txs.map((t) => t.project_id).filter(Boolean))]
-    const projects = new Map<number, any>()
-    for (let i = 0; i < pids.length; i += 300) {
-      const { data } = await db.from('adesk_projects').select('id, type, name').in('id', pids.slice(i, i + 300))
-      for (const p of data ?? []) projects.set(Number(p.id), p)
-    }
-    for (const t of txs) {
-      const p = projects.get(Number(t.project_id))
-      t.project_type = p?.type ?? null
-      t.project_name = p?.name ?? null
-    }
+    if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from, await finance(db, from)))
+    const { R, txs, levels, integ, etRow, et, okladFor } = await finance(db, from)
     const now = new Date(Date.now() + 5 * 3600000) // Алматы
     const list = months(from, now.toISOString().slice(0, 7))
     if (url.searchParams.get('kind') === 'fp') {
@@ -233,3 +210,43 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: (e as Error).message.slice(0, 300) }, 500)
   }
 })
+
+/** Данные Adesk и правила финансов — общие для ДДС, ФП и факта оплат в «Аналитике дохода». */
+async function finance(db: any, from: string) {
+    const [funds, items, rules, people, accounts, categories, levels, integ, etRow] = await Promise.all([
+      all(db, 'fin_funds', '*'),
+      all(db, 'fin_items', '*'),
+      all(db, 'fin_rules', '*'),
+      all(db, 'fin_people', '*'),
+      all(db, 'adesk_accounts', 'id, name, kind'),
+      all(db, 'adesk_categories', 'id, name'),
+      all(db, 'fin_levels', 'id, status, valid_from, created_at, inputs'),
+      db.from('integrations').select('config, last_ok_at').eq('key', 'adesk').single(),
+      db.from('fin_etalon').select('inputs, months').eq('id', 1).maybeSingle(),
+    ])
+    // Эталон хаба (мастер): оклады по людям — из него; нет его — из расчёта по средним (подсказка).
+    const et = etRow.data ? computeEtalon(etRow.data.inputs, etRow.data.months) : null
+    const sheetOkl = okladsFromEtalon(et)
+    const okladFor = (m: string) => (sheetOkl.size ? sheetOkl : okladOf(versionFor(levels, m)))
+    const special = integ.data?.config?.special
+    const R = prepareRules({ funds, items, rules, people, accounts, categories, ...(special ? { special } : {}) })
+    const txs = await all(
+      db,
+      'adesk_transactions',
+      'id, date, related_date, type, amount, amount_kzt, account_id, category_id, project_id, is_transfer, description, contractor, is_planned, confirm_accrual, parts',
+      // ДДС — только проведённые; ФП — и плановые с подтверждённым начислением (по дате начисления).
+      (q) => q.gte('date', `${prevMonthStart(from)}`).order('date').order('id'),
+    )
+    const pids = [...new Set(txs.map((t) => t.project_id).filter(Boolean))]
+    const projects = new Map<number, any>()
+    for (let i = 0; i < pids.length; i += 300) {
+      const { data } = await db.from('adesk_projects').select('id, type, name').in('id', pids.slice(i, i + 300))
+      for (const p of data ?? []) projects.set(Number(p.id), p)
+    }
+    for (const t of txs) {
+      const p = projects.get(Number(t.project_id))
+      t.project_type = p?.type ?? null
+      t.project_name = p?.name ?? null
+    }
+    return { R, txs, levels, integ, etRow, et, okladFor }
+}
