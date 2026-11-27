@@ -56,7 +56,6 @@ function syncDds() {
   syncFp() // лист «фп планфакт мес» — тем же запуском
   syncFpWeek() // и «фп план/факт неделя»
   syncAnalytics() // и «Аналитика дохода»
-  syncMonthStats() // и «Статистики мес»
 }
 
 function fmt(v) {
@@ -458,7 +457,7 @@ function fpWiden(sh, last) {
 // объявлений» (разные объявления за месяц, не сумма дней).
 // Ручные строки (ТикТок эфиры, бюджеты 2ГИС/без источника, база, факт оплат, производство…) не трогает.
 const AN_SHEET = 'аналитика дохода'
-const AN_FROM = '2026-11'
+const AN_FROM = '2026-08' // задача куратора 27.11: август–октябрь тоже (из них берут «Статистики недели/мес»)
 const AN_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 
 function syncAnalytics() {
@@ -495,8 +494,8 @@ function syncAnalytics() {
     const calcRows = new Set(calc.map((c) => c[0]).filter(Boolean))
     const HUB_TOTAL = ['кол-во рекламных объявлений'] // итог месяца — числом из хаба
     const missing = calc.filter((c) => !c[0] || !c[1]).map((c) => c[3])
-    for (const m of body.months) {
-      const b = anBlock(sh, m)
+    for (const [k, m] of body.months.entries()) {
+      const b = anBlock(sh, m, body.months.slice(k + 1).map((x) => x.title))
       const n = m.days.length
       const width = 1 + n
       const formulas = sh.getRange(1, b.col, last, width).getFormulas()
@@ -527,88 +526,6 @@ function syncAnalytics() {
     const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
     sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
     sh.getRange(1, 1).setNote(missing.length ? `Нет строки в листе:\n${missing.join('\n')}` : '')
-  } finally {
-    lock.releaseLock()
-  }
-}
-
-// ================================================================== лист «Статистики мес»
-// Итоги месяцев (задача куратора 27.11: август, сентябрь, октябрь…) — из хаба, те же числа, что итог
-// месяца в «Аналитике дохода» (kind=analytics). Столбец месяца ищется по шапке («август»); нового
-// месяца нет — добавляется справа. Пишутся только строки ниже; ячейки с формулами не трогаем.
-const MS_SHEET = 'статистики мес'
-const MS_FROM = '2026-08'
-const MS_MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
-const MS_N = 'новые клиенты'
-const MS_O = 'постоянные клиенты'
-// [раздел листа, строка листа, [[раздел хаба, строка хаба], …] — сумма]
-const MS_MAP = [
-  ['итого', 'кол-во продаж', [[MS_N, 'кол-во продаж - новые'], [MS_O, 'кол-во продаж - постоянные']]],
-  ['итого', 'сумма факт', [[MS_N, 'сумма продаж'], [MS_O, 'сумма продаж']]], // владелец: сумма продаж, не факт
-  [MS_N, 'кол-во бюджета', [[MS_N, 'кол-во бюджета']]],
-  [MS_N, 'кол-во рекламных объявлений', [[MS_N, 'кол-во рекламных объявлений']]],
-  [MS_N, 'кол-во заявок', [[MS_N, 'кол-во заявок']]],
-  [MS_N, 'кол-во состоявшихся диалогов', [[MS_N, 'кол-во состоявшихся диалогов']]],
-  [MS_N, 'кол-во квалифицированных лидов', [[MS_N, 'кол-во квалифицированных лидов']]],
-  [MS_N, 'кол-во назначенных примерок', [[MS_N, 'кол-во назначенных примерок']]],
-  [MS_N, 'кол-во состоявшихся примерок', [[MS_N, 'кол-во состоявшихся примерок']]],
-  [MS_N, 'кол-во продаж - новые', [[MS_N, 'кол-во продаж - новые']]],
-  [MS_N, 'сумма продаж', [[MS_N, 'сумма продаж']]],
-  [MS_N, 'сумма факт оплат', [[MS_N, 'сумма факт оплат']]],
-  [MS_O, 'кол-во продаж', [[MS_O, 'кол-во продаж - постоянные']]],
-  [MS_O, 'сумма', [[MS_O, 'сумма продаж']]],
-]
-
-function syncMonthStats() {
-  const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
-  const res = UrlFetchApp.fetch(`${HUB_URL}?key=${encodeURIComponent(key)}&from=${MS_FROM}&kind=analytics`, { muteHttpExceptions: true })
-  const body = JSON.parse(res.getContentText())
-  if (!body.ok) throw new Error(`Хаб ответил: ${body.error || res.getResponseCode()}`)
-  const sh = SpreadsheetApp.getActive().getSheets().find((s) => norm(s.getName()) === MS_SHEET)
-  if (!sh) throw new Error('Нет листа «Статистики мес»')
-  const lock = LockService.getDocumentLock()
-  lock.waitLock(30000)
-  try {
-    const last = lastRowOf(sh)
-    const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
-    const SECTIONS = ['итого', MS_N, MS_O, 'производство', 'оффлайн точка', 'онлайн точка']
-    const sectionAt = (name) => labels.findIndex((l) => l.indexOf(name) === 0) + 1
-    const starts = SECTIONS.map(sectionAt).filter(Boolean).sort((a, b) => a - b)
-    const rowOf = (section, label) => {
-      const s = sectionAt(section)
-      if (!s) return 0
-      const end = (starts.find((x) => x > s) || last + 1) - 1
-      for (let r = s + 1; r <= end; r++) if (labels[r - 1].indexOf(norm(label)) === 0) return r
-      return 0
-    }
-    const missing = []
-    for (const m of body.months) {
-      const title = MS_MONTHS[Number(m.month.slice(5, 7)) - 1]
-      const lastCol = Math.max(sh.getLastColumn(), 2)
-      const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map((x) => norm(x))
-      let col = head.indexOf(title) + 1
-      if (!col) {
-        col = head.reduce((a, x, i) => (x ? i + 1 : a), 1) + 1
-        sh.getRange(1, col).setValue(title)
-      }
-      const formulas = sh.getRange(1, col, last, 1).getFormulas()
-      const hub = (section, match) => m.rows.find((x) => x.section === section && !x.parent && norm(x.match).indexOf(norm(match)) === 0)
-      for (const [section, label, parts] of MS_MAP) {
-        const r = rowOf(section, label)
-        if (!r) {
-          missing.push(`${section} / ${label}`)
-          continue
-        }
-        if (formulas[r - 1][0]) continue
-        const xs = parts.map(([s, mt]) => hub(s, mt))
-        if (xs.some((x) => !x)) continue
-        const v = xs.reduce((a, x) => a + (Number(x.total) || 0), 0)
-        sh.getRange(r, col).setValue(Math.round(v * 100) / 100).setNumberFormat('#,##0')
-      }
-    }
-    const when = Utilities.formatDate(new Date(), 'Asia/Almaty', 'dd.MM HH:mm')
-    sh.getRange(1, 1).setValue(`Из хаба · ${when}`)
-    sh.getRange(1, 1).setNote(missing.length ? `Нет строки в листе:\n${[...new Set(missing)].join('\n')}` : '')
   } finally {
     lock.releaseLock()
   }
@@ -666,7 +583,7 @@ function anCalc(R) {
 }
 
 /** Блок месяца { col } — столбец итога месяца, дальше дни. Нет — создаётся по образцу первого блока. */
-function anBlock(sh, m) {
+function anBlock(sh, m, laterTitles = []) {
   const lastCol = sh.getLastColumn()
   const head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map((x) => norm(x))
   const isMonth = (x) => /^(январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь)$/.test(x)
@@ -675,16 +592,23 @@ function anBlock(sh, m) {
   let col = head.indexOf(norm(m.title)) + 1
   const ready = col && head[col] === norm(dayLabel(m.days[0])) && head[col + n - 1] === norm(dayLabel(m.days[n - 1]))
   if (!ready) {
-    const first = head.findIndex(isMonth) + 1 // образец — первый блок месяца
+    let first = head.findIndex(isMonth) + 1 // образец — первый блок месяца
     if (!first || first === col) throw new Error(`Нет образца блока месяца для «${m.title}»`)
-    if (!col) {
-      col = lastCol + 1
+    // Месяц раньше уже существующих (август, когда есть ноябрь) — вставляем блок перед ближайшим более
+    // поздним, чтобы месяцы шли по порядку; ссылки других листов на сдвинутые столбцы Таблицы поправят сами.
+    const later = col ? 0 : head.findIndex((x) => laterTitles.map(norm).indexOf(x) >= 0) + 1
+    if (later) {
+      sh.insertColumnsBefore(later, n + 1)
+      col = later
+      if (first >= later) first += n + 1
+    } else {
+      if (!col) col = lastCol + 1
+      // Столбцы под дни: справа от столбца месяца, не налезая на следующий блок.
+      const nextMonth = head.findIndex((x, i) => i + 1 > col && isMonth(x)) + 1
+      const free = (nextMonth || sh.getMaxColumns() + 1) - col - 1
+      if (nextMonth && free < n) sh.insertColumnsAfter(col, n - free)
+      else if (!nextMonth && sh.getMaxColumns() < col + n) sh.insertColumnsAfter(sh.getMaxColumns(), col + n - sh.getMaxColumns())
     }
-    // Столбцы под дни: справа от столбца месяца, не налезая на следующий блок.
-    const nextMonth = head.findIndex((x, i) => i + 1 > col && isMonth(x)) + 1
-    const free = (nextMonth || sh.getMaxColumns() + 1) - col - 1
-    if (nextMonth && free < n) sh.insertColumnsAfter(col, n - free)
-    else if (!nextMonth && sh.getMaxColumns() < col + n) sh.insertColumnsAfter(sh.getMaxColumns(), col + n - sh.getMaxColumns())
     const last = lastRowOf(sh)
     sh.getRange(1, first, last, 1).copyTo(sh.getRange(1, col, last, 1))
     for (let i = 1; i <= n; i++) sh.getRange(1, first + 1, last, 1).copyTo(sh.getRange(1, col + i, last, 1))
