@@ -7,7 +7,7 @@
 import { parseInquiry } from './inquiry.js'
 
 /** Окно: первое сообщение клиента — не позже стольких секунд после нажатия. */
-export const WINDOW_SEC = 10 * 60
+export const WINDOW_SEC = 5 * 60
 /** Часы сайта и amoCRM расходятся: сообщение может «прийти» чуть раньше нажатия. */
 export const SKEW_SEC = 60
 

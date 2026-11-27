@@ -25,7 +25,7 @@ describe('приём клика', () => {
 })
 
 describe('склейка по времени', () => {
-  it('один посетитель за 10 минут до сообщения на тот же номер — его клик', () => {
+  it('один посетитель за 5 минут до сообщения на тот же номер — его клик', () => {
     const r = matchClicks([{ crm_id: '1', first_in: T(3), origin: KEL }], [click('a', 0)])
     expect(r.deals).toEqual([{ crm_id: '1', site_click_id: 'a', site_match: 'time', utm: click('a', 0).utm }])
     expect(r.links).toEqual([{ id: 'a', lead_id: 1, match: 'time', gap_sec: 180 }])
