@@ -15,8 +15,24 @@ import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
 import { buildDaily, dialogOf, paidSplit } from '../_shared/analytics/daily.js'
 
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+}
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } })
+
+/** Пользователь хаба с правом смотреть отчёты (раздел «Коммерция → Аналитика дохода»). */
+async function hubUser(req: Request) {
+  const auth = req.headers.get('Authorization') ?? ''
+  if (!auth.startsWith('Bearer ')) return false
+  const caller = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: auth } } })
+  const { data: me } = await caller.auth.getUser()
+  if (!me?.user) return false
+  const { data: caps } = await caller.rpc('current_caps')
+  return Array.isArray(caps) && caps.includes('view_reports')
+}
 function safeEqual(a: string, b: string) {
   if (!a || a.length !== b.length) return false
   let r = 0
@@ -67,7 +83,7 @@ const ND = '20000000-0000-0000-0000-000000000001'
 const shift = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3600000).toISOString()
 
 /** «Аналитика дохода»: месяцы с from по текущий, по дням (Алматы). */
-async function analytics(db: any, from: string, fin: any) {
+async function analytics(db: any, from: string, fin: any, to?: string) {
   const now = new Date(Date.now() + 5 * 3600000)
   const today = now.toISOString().slice(0, 10)
   // Деньги от клиентов по дням (владелец 27.11) = выручка ФП (revenueOf: по дате оплаты, минус эквайринг),
@@ -105,7 +121,8 @@ async function analytics(db: any, from: string, fin: any) {
   }
   const DEAL = 'id, crm_id, contact_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
   const out = []
-  for (const month of months(from, today.slice(0, 7))) {
+  const last = to && to < today.slice(0, 7) ? to : today.slice(0, 7)
+  for (const month of months(from, last)) {
     const [y, m] = month.split('-').map(Number)
     const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
     const start = shift(`${month}-01T00:00:00Z`, -5)
@@ -168,15 +185,21 @@ async function analytics(db: any, from: string, fin: any) {
 }
 
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   const url = new URL(req.url)
-  if (!safeEqual(url.searchParams.get('key') ?? '', Deno.env.get('DDS_SHEET_KEY') ?? '')) return json({ ok: false, error: 'unauthorized' }, 401)
-  const from = /^\d{4}-\d{2}$/.test(url.searchParams.get('from') ?? '') ? url.searchParams.get('from')! : '2026-09'
+  const isMonth = (v: string | null) => /^\d{4}-\d{2}$/.test(v ?? '')
+  const sheet = safeEqual(url.searchParams.get('key') ?? '', Deno.env.get('DDS_SHEET_KEY') ?? '')
+  // Хаб (вошедший пользователь с правом отчётов) получает только «Аналитику дохода» — то же, что лист.
+  if (!sheet && !(url.searchParams.get('kind') === 'analytics' && req.method === 'GET' && (await hubUser(req))))
+    return json({ ok: false, error: 'unauthorized' }, 401)
+  const from = isMonth(url.searchParams.get('from')) ? url.searchParams.get('from')! : '2026-09'
+  const to = isMonth(url.searchParams.get('to')) ? url.searchParams.get('to')! : undefined
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   // Эталон теперь ведётся в хабе (0038, владелец 23.11.2026) — старый скрипт таблицы ещё может прислать
   // свой эталон: принимаем и игнорируем, чтобы лист не перезаписал хаб.
   if (req.method === 'POST') return json({ ok: true, ignored: 'эталон ведётся в хабе' })
   try {
-    if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from, await finance(db, from)))
+    if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from, await finance(db, from), to))
     const { R, txs, levels, integ, etRow, et, okladFor } = await finance(db, from)
     const now = new Date(Date.now() + 5 * 3600000) // Алматы
     const list = months(from, now.toISOString().slice(0, 7))

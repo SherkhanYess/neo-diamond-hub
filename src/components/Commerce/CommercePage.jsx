@@ -11,6 +11,7 @@ import PlanFactTree from '../v2/PlanFactTree'
 import KpiCards from '../v2/KpiCards'
 import MultiSelect from '../Reports/MultiSelect'
 import PulseTable from '../v2/PulseTable'
+import IncomeAnalytics from './IncomeAnalytics'
 import { funnelRows, commerceRows, plannedStageCounts, spendByDay } from '../../lib/v2/pulse'
 import { loadMarketingPlan } from '../../lib/v2/loaders'
 import '../v2/v2.css'
@@ -46,6 +47,7 @@ const MODES = [
 const VIEWS = [
   { key: 'general', label: 'Общий' },
   { key: 'rnp', label: 'РнП' },
+  { key: 'income', label: 'Аналитика дохода' },
 ]
 
 function readLs(key, fallback) {
@@ -224,6 +226,10 @@ export default function CommercePage() {
           </button>
         ))}
       </div>
+      {view === 'income' ? (
+        <IncomeAnalytics />
+      ) : (
+      <>
       <div className="v2__controls">
         <div className="v2__ctrl">
           <span>Период</span>
@@ -327,6 +333,8 @@ export default function CommercePage() {
             ]}
           />
         </>
+      )}
+      </>
       )}
     </div>
   )
