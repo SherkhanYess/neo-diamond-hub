@@ -6,6 +6,7 @@ import { UNKNOWN } from '../../lib/v2/metrics'
 import { periodPace } from '../../lib/v2/period'
 import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
+import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
 import PlanFactTree from '../v2/PlanFactTree'
 import KpiCards from '../v2/KpiCards'
@@ -73,15 +74,15 @@ export default function CommercePage() {
     setBasisState(b)
     writeLs('com.rnp.basis', b)
   }
-  const [branchId, setBranchId] = useState('')
+  const [cityId, setCityId] = useCity()
   const [mode, setModeState] = useState(readLs('com.mode', 'task'))
   const [view, setViewState] = useState(readLs('com.view', 'general'))
   const [mktPlan, setMktPlan] = useState([])
   const [taskSel, setTaskSel] = useState([])
   const [sourceSel, setSourceSel] = useState([])
   const navigate = useNavigate()
-  const d = useV2Data({ period, branchId: branchId || null })
-  const closed = useClosedSales(period, { brandId: d.brandId, branchId: branchId || null })
+  const d = useV2Data({ period, cityId })
+  const closed = useClosedSales(period, { brandId: d.brandId, cityId, city: d.city })
 
   const setMode = (m) => {
     setModeState(m)
@@ -235,17 +236,7 @@ export default function CommercePage() {
           <span>Период</span>
           <PeriodPicker />
         </div>
-        <label className="v2__ctrl">
-          <span>Филиал</span>
-          <select className="select" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-            <option value="">Все филиалы</option>
-            {d.dict.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <CityFilter value={cityId} onChange={setCityId} cities={d.city.cities} />
         <div className="v2__ctrl">
           <span>Клиентские задачи</span>
           <MultiSelect options={d.dict.tasks.filter((x) => !x.is_archived)} value={taskSel} onChange={setTaskSel} />
@@ -329,7 +320,7 @@ export default function CommercePage() {
             groups={[
               { key: 'task', label: 'По клиентским задачам', col: 'Клиентская задача', keyOf: (x) => x.client_task_id, nameOf: (id) => d.byId.tasks[id]?.name ?? '—' },
               { key: 'source', label: 'По источникам спроса', col: 'Источник спроса', keyOf: (x) => x.demand_source_id, nameOf: (id) => d.byId.sources[id]?.name ?? '—' },
-              { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => closed.cities[x.branch_id]?.id, nameOf: (id) => Object.values(closed.cities).find((c) => c.id === id)?.name ?? '—' },
+              { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => x.city_id, nameOf: (id) => closed.cities[id]?.name ?? 'Город не определён' },
             ]}
           />
         </>

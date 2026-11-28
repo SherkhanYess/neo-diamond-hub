@@ -5,6 +5,7 @@ import { sourceCards } from "../../lib/v2/marketing";
 import { periodPace } from "../../lib/v2/period";
 import { usePeriod } from "../../context/PeriodContext";
 import PeriodPicker from "../v2/PeriodPicker";
+import CityFilter, { useCity } from "../v2/CityFilter";
 import { loadAdEntities } from "../../lib/v2/loaders";
 import { fmtValue } from "../v2/PlanFactTree";
 import EmptyState from "../common/EmptyState";
@@ -47,7 +48,8 @@ function Stat({ label, plan, fact, fmt, lowerBetter, pace = 1 }) {
 export default function SourcesPage() {
   const { period } = usePeriod();
   const navigate = useNavigate();
-  const d = useV2Data({ period });
+  const [cityId, setCityId] = useCity();
+  const d = useV2Data({ period, cityId });
   const [unmapped, setUnmapped] = useState({ count: 0, spend: 0 });
   const [view, setViewState] = useState(() => {
     try {
@@ -155,6 +157,7 @@ export default function SourcesPage() {
             <span>Период</span>
             <PeriodPicker />
           </div>
+          <CityFilter value={cityId} onChange={setCityId} cities={d.city.cities} />
         </div>
         {d.loading ? (
           <p style={{ color: "var(--ink-400)" }}>Загрузка…</p>
@@ -173,6 +176,7 @@ export default function SourcesPage() {
           <span>Период</span>
           <PeriodPicker />
         </div>
+        <CityFilter value={cityId} onChange={setCityId} cities={d.city.cities} />
       </div>
 
       {unmapped.count > 0 && (

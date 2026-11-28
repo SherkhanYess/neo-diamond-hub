@@ -69,7 +69,7 @@ export default function UnitPage() {
 
   return (
     <div>
-      <SalesFilters value={filters.value} onChange={filters.onChange} brands={d.dict.brands} branches={d.dict.branches} />
+      <SalesFilters value={filters.value} onChange={filters.onChange} brands={d.dict.brands} cities={d.city.cities} />
       <div className="v2__controls">
         <Link to={`/sales${filters.qs}`} className="crud__link">
           ← Отдел продаж

@@ -1,33 +1,35 @@
 import { useEffect, useMemo, useState } from 'react'
-import { supabase } from '../../lib/supabaseClient'
 import { loadClosedSales } from '../../lib/v2/loaders'
 import { cycleStats, cycleBy } from '../../lib/v2/cycle'
 import { UNKNOWN } from '../../lib/v2/metrics'
+import { dealCity, NO_CITY } from '../../lib/v2/city'
 import './CycleBlock.css'
 
 const fmtDays = (d) => (d == null ? '—' : `${d.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} дн.`)
 
-/** Продажи, закрытые в периоде (+ города филиалов) — для цикла сделки. */
-export function useClosedSales(period, { brandId = null, branchId = null } = {}) {
-  const [state, setState] = useState({ deals: [], cities: {}, loading: true, error: null })
+/**
+ * Продажи, закрытые в периоде, с городом сделки (city_id: поле amo, иначе город рекламы) — для
+ * цикла сделки. city — индекс городов из useV2Data (d.city), cityId — фильтр «Город».
+ */
+export function useClosedSales(period, { brandId = null, cityId = '', city } = {}) {
+  const [state, setState] = useState({ rows: [], loading: true, error: null })
   useEffect(() => {
     let alive = true
     setState((s) => ({ ...s, loading: true }))
-    Promise.all([
-      loadClosedSales(period, { brandId, branchId }),
-      supabase.from('branches').select('id, city_id, cities(name)').then((r) => r.data ?? []),
-    ])
-      .then(([deals, branches]) => {
-        if (!alive) return
-        const cities = Object.fromEntries(branches.map((b) => [b.id, { id: b.city_id, name: b.cities?.name ?? '—' }]))
-        setState({ deals, cities, loading: false, error: null })
-      })
-      .catch((e) => alive && setState({ deals: [], cities: {}, loading: false, error: e.message }))
+    loadClosedSales(period, { brandId })
+      .then((rows) => alive && setState({ rows, loading: false, error: null }))
+      .catch((e) => alive && setState({ rows: [], loading: false, error: e.message }))
     return () => {
       alive = false
     }
-  }, [period.from, period.to, brandId, branchId]) // eslint-disable-line react-hooks/exhaustive-deps
-  return state
+  }, [period.from, period.to, brandId]) // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => {
+    const ready = !!city?.ads
+    const withCity = ready ? state.rows.map((d) => ({ ...d, city_id: dealCity(d, city.branchCity, city.ads) })) : state.rows
+    const deals = !cityId ? withCity : withCity.filter((d) => (cityId === NO_CITY ? !d.city_id : d.city_id === cityId))
+    const cities = Object.fromEntries((city?.cities ?? []).map((c) => [c.id, c]))
+    return { deals, cities, loading: state.loading || (!!cityId && !ready), error: state.error }
+  }, [state, cityId, city])
 }
 
 /**

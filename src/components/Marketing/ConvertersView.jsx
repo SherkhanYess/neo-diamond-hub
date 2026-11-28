@@ -70,14 +70,14 @@ export default function ConvertersView({ d, period }) {
     let gone = false;
     loadUtmRules(d.brandId)
       .then((rules) =>
-        loadConverterEntries(period, converters, d.adStats, rules),
+        loadConverterEntries(period, converters, d.adStats, rules, { adsOnly: !!d.cityId }),
       )
       .then((m) => !gone && setEntries(m))
       .catch(() => !gone && setEntries(new Map()));
     return () => {
       gone = true;
     };
-  }, [period, converters, d.adStats, d.brandId]);
+  }, [period, converters, d.adStats, d.brandId, d.cityId]);
 
   const rows = useMemo(
     () =>

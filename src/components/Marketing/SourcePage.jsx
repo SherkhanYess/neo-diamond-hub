@@ -5,6 +5,7 @@ import { sourceCards, converterFunnels, performanceTree, profileVisitsBlock } fr
 import { periodPace } from '../../lib/v2/period'
 import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
+import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
 import { loadAdEntities, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
 import { getDisplaySettings } from '../../lib/api/settings'
@@ -229,7 +230,8 @@ export default function SourcePage() {
   const { period } = usePeriod()
   const month = `${period.from.slice(0, 7)}-01`
   const navigate = useNavigate()
-  const d = useV2Data({ period })
+  const [cityId, setCityId] = useCity()
+  const d = useV2Data({ period, cityId })
   const [entities, setEntities] = useState([])
   const [entries, setEntries] = useState(new Map())
   const [minQuals, setMinQuals] = useState(10)
@@ -246,7 +248,7 @@ export default function SourcePage() {
   )
   const deals = useMemo(() => d.deals.filter((x) => x.demand_source_id === sourceId), [d.deals, sourceId])
   const brandOfSource = source?.brand_id
-  const closed = useClosedSales(period, { brandId: d.brandId })
+  const closed = useClosedSales(period, { brandId: d.brandId, cityId, city: d.city })
   const closedHere = useMemo(() => closed.deals.filter((x) => x.demand_source_id === sourceId), [closed.deals, sourceId])
 
   useEffect(() => {
@@ -257,8 +259,8 @@ export default function SourcePage() {
 
   useEffect(() => {
     if (!converters.length) return
-    loadUtmRules(brandOfSource).then((rules) => loadConverterEntries(period, converters, d.adStats, rules).then(setEntries))
-  }, [period, converters, d.adStats, brandOfSource])
+    loadUtmRules(brandOfSource).then((rules) => loadConverterEntries(period, converters, d.adStats, rules, { adsOnly: !!cityId }).then(setEntries))
+  }, [period, converters, d.adStats, brandOfSource, cityId])
 
   const card = useMemo(() => {
     if (!source) return null
@@ -350,6 +352,7 @@ export default function SourcePage() {
           <span>Период</span>
           <PeriodPicker />
         </div>
+        <CityFilter value={cityId} onChange={setCityId} cities={d.city.cities} />
         <button className="btn btn--ghost" onClick={() => setDeciding(true)}>
           + Решение по источнику
         </button>
@@ -491,7 +494,7 @@ export default function SourcePage() {
         error={closed.error}
         groups={[
           { key: 'conv', label: 'По конвертерам', col: 'Конвертер', keyOf: (x) => x.converter_id, nameOf: (id) => d.byId.converters[id]?.name ?? '—' },
-          { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => closed.cities[x.branch_id]?.id, nameOf: (id) => Object.values(closed.cities).find((c) => c.id === id)?.name ?? '—' },
+          { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => x.city_id, nameOf: (id) => closed.cities[id]?.name ?? 'Город не определён' },
         ]}
       />
 

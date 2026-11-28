@@ -7,6 +7,7 @@ import { UNKNOWN, reachedStages, isWon, inCohort } from '../../lib/v2/metrics'
 import { periodPace } from '../../lib/v2/period'
 import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
+import CityFilter, { useCity } from '../v2/CityFilter'
 import { departmentReport, SALES_METRICS } from '../../lib/v2/sales'
 import { loadSalesStructure, loadSalesTargets } from '../../lib/v2/loaders'
 import { listDecisions, isOverdue } from '../../lib/api/decisions'
@@ -44,7 +45,7 @@ export default function DashboardPage() {
   const { caps } = useSession()
   const navigate = useNavigate()
   const { period } = usePeriod()
-  const [branchId, setBranchId] = useState('')
+  const [cityId, setCityId] = useCity()
   const [shown, setShown] = useState(() => {
     try {
       const v = JSON.parse(localStorage.getItem(STORAGE) || 'null')
@@ -56,7 +57,7 @@ export default function DashboardPage() {
   const [pick, setPick] = useState(false)
   const [decisions, setDecisions] = useState([])
   const [sales, setSales] = useState({ units: [], members: [], targets: [] })
-  const d = useV2Data({ period, branchId: branchId || null })
+  const d = useV2Data({ period, cityId })
 
   useEffect(() => {
     try {
@@ -132,14 +133,7 @@ export default function DashboardPage() {
     <div className="dash">
       <div className="dash__controls">
         <PeriodPicker />
-        <select className="select" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-          <option value="">Все филиалы</option>
-          {d.dict.branches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
+        <CityFilter bare value={cityId} onChange={setCityId} cities={d.city.cities} />
         <div className="colpick" style={{ marginLeft: 'auto' }}>
           <button className="btn btn--ghost" onClick={() => setPick((p) => !p)}>
             Виджеты

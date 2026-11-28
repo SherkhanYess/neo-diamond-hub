@@ -7,11 +7,11 @@ import { salesScope } from '../permissions'
 // Отдел продаж data: the shared sales department (both brands). Brand is a
 // filter here, not context. Visibility follows the role: РОП → everyone,
 // unit head → own unit(s), employee → self (RLS enforces the same on deals).
-export function useSalesData({ period, month, brandId = '', branchId = '' }) {
+export function useSalesData({ period, month, brandId = '', cityId = '' }) {
   const range = period ?? month
   const rangeKey = typeof range === 'string' ? range : `${range?.from}|${range?.to}`
   const { profile, caps } = useSession()
-  const base = useV2Data({ period: range, branchId: branchId || null, brandScoped: false })
+  const base = useV2Data({ period: range, cityId, brandScoped: false })
   const [structure, setStructure] = useState({ units: [], members: [], profiles: [] })
   const [targets, setTargets] = useState([])
 

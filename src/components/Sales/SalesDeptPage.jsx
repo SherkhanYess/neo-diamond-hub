@@ -21,13 +21,13 @@ export function useSalesFilters() {
   const value = {
     period,
     brandId: params.get('brand') || '',
-    branchId: params.get('branch') || '',
+    cityId: params.get('city') || '',
   }
   const onChange = (v) =>
-    setParams(Object.fromEntries(Object.entries({ brand: v.brandId, branch: v.branchId }).filter(([, x]) => x)), {
+    setParams(Object.fromEntries(Object.entries({ brand: v.brandId, city: v.cityId }).filter(([, x]) => x)), {
       replace: true,
     })
-  const qs = `?${new URLSearchParams(Object.fromEntries(Object.entries({ brand: value.brandId, branch: value.branchId }).filter(([, x]) => x)))}`
+  const qs = `?${new URLSearchParams(Object.fromEntries(Object.entries({ brand: value.brandId, city: value.cityId }).filter(([, x]) => x)))}`
   return { value, onChange, qs }
 }
 
@@ -56,7 +56,7 @@ export default function SalesDeptPage() {
   const filters = useSalesFilters()
   const [view, setView] = useState('table')
   const d = useSalesData(filters.value)
-  const closed = useClosedSales(filters.value.period, { brandId: filters.value.brandId || null, branchId: filters.value.branchId || null })
+  const closed = useClosedSales(filters.value.period, { brandId: filters.value.brandId || null, cityId: filters.value.cityId, city: d.city })
 
   const rep = useMemo(
     () => departmentReport({ units: d.units, members: d.members, deals: d.deals, events: d.events, stages: d.stages, targets: d.targets }),
@@ -92,7 +92,7 @@ export default function SalesDeptPage() {
 
   return (
     <div>
-      <SalesFilters value={filters.value} onChange={filters.onChange} brands={d.dict.brands} branches={d.dict.branches} />
+      <SalesFilters value={filters.value} onChange={filters.onChange} brands={d.dict.brands} cities={d.city.cities} />
 
       {d.loading ? (
         <p style={{ color: 'var(--ink-400)' }}>Загрузка…</p>
@@ -214,7 +214,7 @@ export default function SalesDeptPage() {
             loading={closed.loading}
             error={closed.error}
             groups={[
-              { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => closed.cities[x.branch_id]?.id, nameOf: (id) => Object.values(closed.cities).find((c) => c.id === id)?.name ?? '—' },
+              { key: 'city', label: 'По городам', col: 'Город', keyOf: (x) => x.city_id, nameOf: (id) => closed.cities[id]?.name ?? 'Город не определён' },
               { key: 'task', label: 'По клиентским задачам', col: 'Клиентская задача', keyOf: (x) => x.client_task_id, nameOf: (id) => d.byId.tasks[id]?.name ?? '—' },
             ]}
           />

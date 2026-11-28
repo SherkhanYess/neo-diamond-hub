@@ -3,6 +3,7 @@ import { fetchAll, byBranch } from "../api/paging";
 import { loadCohort } from "../api/reports";
 import { listRef } from "../api/references";
 import { sumVisits, siteVisitsOf } from "./siteVisits";
+import { adCityIndex } from "./city";
 import { monthPeriod, periodBounds, periodMonths, scalePlan } from "./period";
 
 // Месяц ('YYYY-MM-01') или период { from, to } → период.
@@ -119,6 +120,32 @@ export async function loadAdEntities(brandId) {
   return out;
 }
 
+// Города для фильтра «Город»: список, город филиала и город рекламы (lib/v2/city.js).
+export async function loadCityIndex() {
+  const [cities, branches, entities] = await Promise.all([
+    supabase
+      .from("cities")
+      .select("id, name")
+      .order("name")
+      .then((r) => r.data ?? []),
+    supabase
+      .from("branches")
+      .select("id, city_id")
+      .then((r) => r.data ?? []),
+    fetchAll(() =>
+      supabase
+        .from("ad_entities")
+        .select("id, parent_id, level, name, external_id")
+        .order("id"),
+    ),
+  ]);
+  return {
+    cities,
+    branchCity: new Map(branches.map((b) => [b.id, b.city_id])),
+    ads: adCityIndex(entities, cities),
+  };
+}
+
 export async function loadDictionaries(brandId) {
   const [brands, branches, tasks, sources, converters, stages] =
     await Promise.all([
@@ -163,14 +190,18 @@ export async function loadProfileViews(period, brandId) {
 
 // «Клики» (вход) of each converter for the period: переходы в профиль, клики
 // рекламы, сессии сайта, таплинк. Missing data → no entry (н/д), never a fake zero.
+// adsOnly — выбран город: по городам делятся только клики рекламы (adStats уже срезаны),
+// посещения профиля, сайта и таплинка — нет (н/д).
 export async function loadConverterEntries(
   month,
   converters,
   adStats,
   utmRules = [],
+  { adsOnly = false } = {},
 ) {
   const { start, end } = periodTs(month);
   const out = new Map();
+  if (adsOnly) converters = converters.filter((c) => c.entry_source === "ads");
 
   for (const c of converters) {
     if (c.entry_source !== "instagram") continue;
@@ -338,7 +369,7 @@ export async function loadClosedSales(
     let q = supabase
       .from("deals")
       .select(
-        "id, created_at, sale_at, revenue, brand_id, branch_id, client_task_id, demand_source_id, converter_id, is_unique, is_repeat",
+        "id, created_at, sale_at, revenue, brand_id, branch_id, ad_id, client_task_id, demand_source_id, converter_id, is_unique, is_repeat",
       )
       .gte("sale_at", start)
       .lt("sale_at", end)

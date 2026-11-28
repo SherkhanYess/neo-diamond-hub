@@ -1,9 +1,9 @@
 import PeriodPicker from '../v2/PeriodPicker'
-import { NO_BRANCH } from '../../lib/api/paging'
+import CityFilter from '../v2/CityFilter'
 import '../v2/v2.css'
 
 // Отдел продаж filters: brand is a slice here (both brands share the team).
-export default function SalesFilters({ value, onChange, brands, branches }) {
+export default function SalesFilters({ value, onChange, brands, cities }) {
   const set = (k, v) => onChange({ ...value, [k]: v })
   return (
     <div className="v2__controls">
@@ -24,18 +24,7 @@ export default function SalesFilters({ value, onChange, brands, branches }) {
         </select>
       </label>
       )}
-      <label className="v2__ctrl">
-        <span>Филиал</span>
-        <select className="select" value={value.branchId} onChange={(e) => set('branchId', e.target.value)}>
-          <option value="">Все филиалы</option>
-          {branches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-          <option value={NO_BRANCH}>Без филиала (город не указан)</option>
-        </select>
-      </label>
+      <CityFilter value={value.cityId} onChange={(v) => set('cityId', v)} cities={cities} />
     </div>
   )
 }
