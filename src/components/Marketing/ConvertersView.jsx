@@ -6,6 +6,7 @@ import MultiSelect from "../Reports/MultiSelect";
 
 // Маркетинг → «Конвертеры»: каждый конвертер по всем источникам (например, «Сайт-каталог» —
 // из Instagram, TikTok, 2ГИС и прямые заходы вместе), с фильтром по источникам.
+const PENDING = new Set(["entry", "cr_entry_lead"]);
 const COLS = [
   {
     key: "entry",
@@ -44,7 +45,7 @@ function readSel() {
 
 export default function ConvertersView({ d, period }) {
   const [sourceSel, setSourceSelState] = useState(readSel);
-  const [entries, setEntries] = useState(new Map());
+  const [entries, setEntries] = useState(null); // null — посещения ещё считаются;
   const [open, setOpen] = useState({});
   const setSourceSel = (v) => {
     setSourceSelState(v);
@@ -72,7 +73,7 @@ export default function ConvertersView({ d, period }) {
         loadConverterEntries(period, converters, d.adStats, rules),
       )
       .then((m) => !gone && setEntries(m))
-      .catch(() => {});
+      .catch(() => !gone && setEntries(new Map()));
     return () => {
       gone = true;
     };
@@ -89,7 +90,7 @@ export default function ConvertersView({ d, period }) {
         sourceSel,
         spendByConverter: d.spend.byConverter,
         spendKnown: d.spendBrands.has(d.brandId),
-        entries,
+        entries: entries ?? new Map(),
         brandId: d.brandId,
       }),
     [
@@ -156,7 +157,9 @@ export default function ConvertersView({ d, period }) {
                     </td>
                     {COLS.map((c) => (
                       <td key={c.key} className="rep__num mono">
-                        {fmtValue(c.fmt, r[c.key])}
+                        {!entries && PENDING.has(c.key)
+                          ? "…"
+                          : fmtValue(c.fmt, r[c.key])}
                       </td>
                     ))}
                   </tr>
@@ -175,7 +178,9 @@ export default function ConvertersView({ d, period }) {
                         </td>
                         {COLS.map((c) => (
                           <td key={c.key} className="rep__num mono">
-                            {fmtValue(c.fmt, k[c.key])}
+                            {!entries && PENDING.has(c.key)
+                              ? "…"
+                              : fmtValue(c.fmt, k[c.key])}
                           </td>
                         ))}
                       </tr>
