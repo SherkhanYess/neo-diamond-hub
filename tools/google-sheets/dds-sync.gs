@@ -26,6 +26,7 @@ function setup() {
     .forEach((t) => ScriptApp.deleteTrigger(t))
   ScriptApp.newTrigger('syncDds').timeBased().everyHours(1).create()
   syncDds()
+  linkMonthStats() // «Статистики мес» — ссылки на итоги «Аналитики дохода»
 }
 
 function syncDds() {
@@ -452,6 +453,83 @@ function fpWiden(sh, last) {
     sh.insertColumnsAfter(s + 4, 2)
     sh.getRange(1, s + 5, 1, 2).setValues([FP_DEV])
   }
+}
+
+// ================================================================== лист «Статистики мес»
+// Итоги месяцев — ссылки на итог блока месяца в «Аналитике дохода» (владелец 28.11: «статистики неделя
+// и мес берут данные из аналитики дохода»). Только из setup (вручную), не каждый час: ставит формулу
+// ='Аналитика дохода'!<столбец месяца><строка> в ячейки строк ниже, где формулы ещё нет (пусто или число).
+// Столбец месяца — по шапке строки 1 («август»), в «Аналитике» — по заголовку блока («АВГУСТ»).
+// Вставка столбцов в «Аналитике» ссылки не ломает: таблица сама сдвигает адреса.
+const MS_SHEET = 'статистики мес'
+const MS_MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+// [раздел «Статистики мес», строка, раздел «Аналитики», строка]
+const MS_LINKS = [
+  ['итого', 'кол-во продаж', 'итого', 'кол-во продаж'],
+  ['итого', 'сумма факт', 'итого', 'сумма факт'],
+  ['новые клиенты', 'кол-во бюджета', 'новые клиенты', 'кол-во бюджета'],
+  ['новые клиенты', 'кол-во рекламных объявлений', 'новые клиенты', 'кол-во рекламных объявлений'],
+  ['новые клиенты', 'кол-во заявок', 'новые клиенты', 'кол-во заявок'],
+  ['новые клиенты', 'кол-во состоявшихся диалогов', 'новые клиенты', 'кол-во состоявшихся диалогов'],
+  ['новые клиенты', 'кол-во квалифицированных лидов', 'новые клиенты', 'кол-во квалифицированных лидов'],
+  ['новые клиенты', 'кол-во назначенных примерок', 'новые клиенты', 'кол-во назначенных примерок'],
+  ['новые клиенты', 'кол-во состоявшихся примерок', 'новые клиенты', 'кол-во состоявшихся примерок'],
+  ['новые клиенты', 'кол-во продаж - новые', 'новые клиенты', 'кол-во продаж - новые'],
+  ['новые клиенты', 'сумма продаж', 'новые клиенты', 'сумма продаж'],
+  ['новые клиенты', 'сумма факт оплат', 'новые клиенты', 'сумма факт оплат'],
+  ['постоянные клиенты', 'кол-во продаж', 'постоянные клиенты', 'кол-во продаж - постоянные'],
+  ['постоянные клиенты', 'сумма', 'постоянные клиенты', 'сумма продаж'],
+]
+
+/** Строка по началу названия в A внутри раздела (заголовок раздела тоже ищется по началу). */
+function msRowFinder(sh) {
+  const last = lastRowOf(sh)
+  const labels = sh.getRange(1, 1, last, 1).getValues().map((x) => norm(x[0]))
+  const SECTIONS = ['итого', 'новые клиенты', 'постоянные клиенты', 'производство', 'оффлайн точка', 'онлайн точка']
+  const sectionAt = (name) => labels.findIndex((l) => l.indexOf(name) === 0) + 1
+  const starts = SECTIONS.map(sectionAt).filter(Boolean).sort((a, b) => a - b)
+  return (section, label) => {
+    const s = sectionAt(section)
+    if (!s) return 0
+    const end = (starts.find((x) => x > s) || last + 1) - 1
+    for (let r = s + 1; r <= end; r++) if (labels[r - 1].indexOf(norm(label)) === 0) return r
+    return 0
+  }
+}
+
+function linkMonthStats() {
+  const book = SpreadsheetApp.getActive()
+  const ms = book.getSheets().find((s) => norm(s.getName()) === MS_SHEET)
+  const an = book.getSheets().find((s) => norm(s.getName()) === AN_SHEET)
+  if (!ms || !an) return
+  const msRow = msRowFinder(ms)
+  const anRow = msRowFinder(an)
+  const msHead = ms.getRange(1, 1, 1, ms.getLastColumn()).getValues()[0].map(norm)
+  const anHead = an.getRange(1, 1, 1, an.getLastColumn()).getValues()[0].map(norm)
+  const anName = an.getName().replace(/'/g, "''")
+  const missing = []
+  let set = 0
+  for (const title of MS_MONTHS) {
+    const mc = msHead.indexOf(title) + 1
+    const ac = anHead.indexOf(title) + 1
+    if (!mc || !ac) continue
+    const letter = an.getRange(1, ac).getA1Notation().replace(/\d+$/, '')
+    for (const [ms1, ml, as1, al] of MS_LINKS) {
+      const r = msRow(ms1, ml)
+      const ar = anRow(as1, al)
+      if (!r || !ar) {
+        missing.push(`${ms1} / ${ml}`)
+        continue
+      }
+      const cell = ms.getRange(r, mc)
+      if (cell.getFormula()) continue
+      cell.setFormula(`='${anName}'!${letter}${ar}`)
+      set++
+    }
+  }
+  // Метка «Из хаба · …» в A1 осталась от прежней записи числами — убираем.
+  if (/^из хаба/.test(norm(ms.getRange(1, 1).getValue()))) ms.getRange(1, 1).setValue('').setNote('')
+  console.log(`Статистики мес: ссылок поставлено ${set}${missing.length ? `; нет строки: ${[...new Set(missing)].join(', ')}` : ''}`)
 }
 
 // ================================================================== лист «Аналитика дохода»
