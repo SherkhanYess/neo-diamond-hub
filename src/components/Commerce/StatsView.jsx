@@ -67,7 +67,8 @@ function linkText(l) {
 
 const TREND = { up: '↑ рост', down: '↓ падение', flat: '→ ровно' }
 
-function Chart({ card, periods }) {
+/** График карточки. hover — индекс периода под мышью (общий для всех карточек), onHover — сменить его. */
+function Chart({ card, periods, hover, onHover, grain }) {
   const W = 400
   const H = 220
   const pad = { l: 16, r: 16, t: 26, b: 40 }
@@ -97,7 +98,20 @@ function Chart({ card, periods }) {
     const n = [vals[i - 1], vals[i + 1]].filter((v) => v != null)
     return n.length > 0 && n.every((v) => v > vals[i])
   }
+  // Ближайший период к курсору: в любом месте графика, целиться в точку не нужно.
+  const pick = (e) => {
+    const r = e.currentTarget.ownerSVGElement.getBoundingClientRect()
+    const vx = ((e.clientX - r.left) / r.width) * W
+    const stepX = vals.length > 1 ? (W - pad.l - pad.r) / (vals.length - 1) : 1
+    onHover(Math.max(0, Math.min(vals.length - 1, Math.round((vx - pad.l) / stepX))))
+  }
+  const h = hover != null && hover < vals.length ? hover : null
+  const hv = h != null ? vals[h] : null
+  const prev = h != null && h > 0 ? vals[h - 1] : null
+  const delta = hv != null && prev ? (hv - prev) / Math.abs(prev) : null
+  const tipX = h != null ? (x(h) / W) * 100 : 0
   return (
+    <div className="stat__plot">
     <svg className="stat__svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={card.label}>
       {segs.map((s, i) => (
         <path key={`a${i}`} className="stat__area" d={`${line(s)}L${s[s.length - 1][0].toFixed(1)},${base}L${s[0][0].toFixed(1)},${base}Z`} />
@@ -106,13 +120,12 @@ function Chart({ card, periods }) {
       {segs.map((s, i) => (
         <path key={`l${i}`} className="stat__line" d={line(s)} />
       ))}
+      {h != null && <line className="stat__cross" x1={x(h)} x2={x(h)} y1={pad.t - 14} y2={H - pad.b + 6} />}
       {pts.map((p, i) =>
         p ? (
           <g key={i}>
-            <circle className={`stat__dot ${i === last ? 'is-last' : ''}`} cx={p[0]} cy={p[1]} r={i === last ? 4.5 : 3}>
-              <title>{`${periods[i].label}: ${full(card.kind, vals[i])}`}</title>
-            </circle>
-            <text className="stat__val" x={p[0]} y={below(i) ? p[1] + 17 : p[1] - 9} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+            <circle className={`stat__dot ${i === last ? 'is-last' : ''} ${i === h ? 'is-hover' : ''}`} cx={p[0]} cy={p[1]} r={i === h ? 6 : i === last ? 4.5 : 3} />
+            <text className={`stat__val ${i === h ? 'is-hover' : ''}`} x={p[0]} y={below(i) ? p[1] + 17 : p[1] - 9} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
               {fmt(vals[i])}
             </text>
           </g>
@@ -120,12 +133,25 @@ function Chart({ card, periods }) {
       )}
       {/* Подпись под каждой точкой — каждая неделя (месяц) видна. */}
       {periods.map((p, i) => (
-        <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor="middle">
-          <title>{p.label}</title>
+        <text key={p.key} className={`stat__axis ${i === h ? 'is-hover' : ''}`} x={x(i)} y={H - 8} textAnchor="middle">
           {p.short}
         </text>
       ))}
+      <rect className="stat__hit" x="0" y="0" width={W} height={H} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && onHover(null)} />
     </svg>
+    {h != null && (
+      <div className={`stat__tip ${tipX < 25 ? 'is-left' : tipX > 75 ? 'is-right' : ''}`} style={{ left: `${tipX}%` }}>
+        <span>{periods[h].label}</span>
+        <b>{full(card.kind, hv)}</b>
+        {delta != null && (
+          <span className={card.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 ? 'is-up' : 'is-down'}>
+            {delta > 0 ? '+' : ''}
+            {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
+          </span>
+        )}
+      </div>
+    )}
+    </div>
   )
 }
 
@@ -144,6 +170,8 @@ export default function StatsView() {
   const need = useMemo(() => monthsFor(periods), [periods])
   const [months, setMonths] = useState(null)
   const [error, setError] = useState('')
+  const [hover, setHover] = useState(null) // индекс периода — линия сразу на всех графиках
+  useEffect(() => setHover(null), [periods])
 
   useEffect(() => {
     let gone = false
@@ -203,7 +231,7 @@ export default function StatsView() {
                       из «{sec.cards[i - 1].label}»: <b>{linkText(c.link)}</b> {c.link.hint}
                     </p>
                   )}
-                  <Chart card={c} periods={periods} />
+                  <Chart card={c} periods={periods} hover={hover} onHover={setHover} grain={grain} />
                   {unitOf(c).label && <span className="stat__unit">подписи — {unitOf(c).label}</span>}
                 </article>
               )

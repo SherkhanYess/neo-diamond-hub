@@ -52,6 +52,37 @@
 .stat__val { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-600); }
 .stat__axis { font-family: var(--font-mono); font-size: 9.5px; fill: var(--ink-400); }
 
+/* Наведение: вертикальная линия на неделе под курсором — сразу во всех карточках, подсказка в каждой. */
+.stat__plot { position: relative; }
+.stat__hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
+.stat__cross { stroke: var(--ink-400); stroke-width: 1; }
+.stat__dot.is-hover { fill: var(--ink-800); stroke: var(--paper-000); stroke-width: 2; }
+.stat__val.is-hover { font-weight: 700; fill: var(--ink-900); font-size: 12px; }
+.stat__axis.is-hover { fill: var(--ink-800); font-weight: 700; }
+.stat__tip {
+  position: absolute;
+  top: -4px;
+  transform: translate(-50%, -100%);
+  background: var(--paper-000);
+  border: 1px solid var(--ink-200);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--ink-400);
+  white-space: nowrap;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  z-index: 2;
+}
+.stat__tip.is-left { transform: translate(-12%, -100%); }
+.stat__tip.is-right { transform: translate(-88%, -100%); }
+.stat__tip b { font-family: var(--font-mono); font-weight: 500; font-size: 14px; color: var(--ink-800); }
+.stat__tip .is-up { color: #1e6440; }
+.stat__tip .is-down { color: #b3261e; }
+
 @media (max-width: 1100px) {
   .stat__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
