@@ -1,34 +1,46 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
-import { statPeriods, monthsFor, buildStats } from '../../lib/analytics/stats'
+import { statPeriods, monthsFor, buildStats, buildCohortStats } from '../../lib/analytics/stats'
 import { useWeekStart } from '../../lib/v2/useWeekStart'
 import './Stats.css'
 
 // «Статистика» — графики по неделям и месяцам из «Аналитики дохода» (lib/analytics/stats.js).
 // Месяцы грузятся параллельно и запоминаются на сессию: прошлый месяц не пересчитывается.
-const cache = new Map() // 'YYYY-MM' → Promise<month>
+const cache = new Map() // 'kind|YYYY-MM' → Promise<month>
 const today = () => new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10)
 
-function loadMonth(m) {
-  if (!cache.has(m)) {
-    const p = supabase.functions.invoke(`dds-sheet?kind=analytics&from=${m}&to=${m}`, { method: 'GET' }).then(({ data, error }) => {
+/** kind: analytics — строки листа по дням; cohort — заявки месяца с задержками шагов (окно — здесь). */
+function loadMonth(m, kind = 'analytics') {
+  const key = `${kind}|${m}`
+  if (!cache.has(key)) {
+    const p = supabase.functions.invoke(`dds-sheet?kind=${kind}&from=${m}&to=${m}`, { method: 'GET' }).then(({ data, error }) => {
       if (error || !data?.ok) throw new Error(error?.message || data?.error || 'нет ответа')
       return data.months[0]
     })
-    p.catch(() => cache.delete(m))
-    cache.set(m, p)
+    p.catch(() => cache.delete(key))
+    cache.set(key, p)
   }
-  return cache.get(m)
+  return cache.get(key)
 }
+const loadCohort = (m) => loadMonth(m, 'cohort')
 
-const GRAIN_KEY = 'com.stats.grain'
-const readGrain = () => {
+const read = (key, fallback) => {
   try {
-    return localStorage.getItem(GRAIN_KEY) || 'week'
+    return localStorage.getItem(key) || fallback
   } catch {
-    return 'week'
+    return fallback
   }
 }
+const write = (key, v) => {
+  try {
+    localStorage.setItem(key, v)
+  } catch {
+    /* без памяти */
+  }
+}
+// Окно атрибуции «по неделе заявки» (владелец 01.12.2026: по умолчанию 14 дней).
+const WINDOWS = [7, 14, 30, 60]
+const DEFAULT_WINDOW = 14
 
 /** Коротко: 4 765 350 → «4,8 млн», 89 690 → «89,7 тыс». */
 function short(kind, v) {
@@ -69,10 +81,13 @@ const TREND = { up: '↑ рост', down: '↓ падение', flat: '→ ро�
 
 /** График карточки. hover — индекс периода под мышью (общий для всех карточек), onHover — сменить его. */
 function Chart({ card, periods, hover, onHover, grain }) {
+  // Дозревающие периоды (режим «по неделе заявки») — всегда хвост: полые точки, пунктир.
+  const pend = card.pending ?? []
+  const firstPend = pend.indexOf(true)
   const W = 400
   const H = 220
   const pad = { l: 16, r: 16, t: 26, b: 40 }
-  const vals = card.values
+  const vals = card.raw ?? card.values
   const known = vals.filter((v) => v != null)
   const max = Math.max(...known, 0)
   const min = Math.min(...known, 0)
@@ -80,9 +95,11 @@ function Chart({ card, periods, hover, onHover, grain }) {
   const x = (i) => pad.l + (vals.length > 1 ? (i * (W - pad.l - pad.r)) / (vals.length - 1) : (W - pad.l - pad.r) / 2)
   const y = (v) => pad.t + (1 - (v - min) / span) * (H - pad.t - pad.b)
   const pts = vals.map((v, i) => (v == null ? null : [x(i), y(v)]))
+  const ripePts = firstPend < 0 ? pts : pts.map((p, i) => (i < firstPend ? p : null))
+  const pendPts = firstPend < 0 ? [] : pts.slice(Math.max(0, firstPend - 1)).filter(Boolean)
   const segs = []
   let cur = []
-  for (const p of pts) {
+  for (const p of ripePts) {
     if (p) cur.push(p)
     else if (cur.length) segs.push(cur), (cur = [])
   }
@@ -91,6 +108,7 @@ function Chart({ card, periods, hover, onHover, grain }) {
   const base = y(Math.max(min, 0))
   const t = card.trend.line
   const last = pts.length - 1
+  const lastRipe = firstPend < 0 ? last : firstPend - 1
   const u = unitOf(card)
   const fmt = (v) => (v / u.div).toLocaleString('ru-RU', { maximumFractionDigits: u.digits })
   // Подпись под точкой, если точка ниже соседей (провал), иначе над ней.
@@ -120,11 +138,17 @@ function Chart({ card, periods, hover, onHover, grain }) {
       {segs.map((s, i) => (
         <path key={`l${i}`} className="stat__line" d={line(s)} />
       ))}
+      {pendPts.length > 1 && <path className="stat__line is-pending" d={line(pendPts)} />}
       {h != null && <line className="stat__cross" x1={x(h)} x2={x(h)} y1={pad.t - 14} y2={H - pad.b + 6} />}
       {pts.map((p, i) =>
         p ? (
           <g key={i}>
-            <circle className={`stat__dot ${i === last ? 'is-last' : ''} ${i === h ? 'is-hover' : ''}`} cx={p[0]} cy={p[1]} r={i === h ? 6 : i === last ? 4.5 : 3} />
+            <circle
+              className={`stat__dot ${i === lastRipe ? 'is-last' : ''} ${pend[i] ? 'is-pending' : ''} ${i === h ? 'is-hover' : ''}`}
+              cx={p[0]}
+              cy={p[1]}
+              r={i === h ? 6 : i === lastRipe ? 4.5 : 3}
+            />
             <text className={`stat__val ${i === h ? 'is-hover' : ''}`} x={p[0]} y={below(i) ? p[1] + 17 : p[1] - 9} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
               {fmt(vals[i])}
             </text>
@@ -143,6 +167,7 @@ function Chart({ card, periods, hover, onHover, grain }) {
       <div className={`stat__tip ${tipX > 55 ? 'is-right' : ''}`} style={{ left: `${tipX}%` }}>
         <span>{periods[h].label}</span>
         <b>{full(card.kind, hv)}</b>
+        {pend[h] && <span className="stat__ripe">дозревает: ещё {card.left[h]} {plural(card.left[h], ['день', 'дня', 'дней'])}</span>}
         {delta != null && (
           <span className={card.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 ? 'is-up' : 'is-down'}>
             {delta > 0 ? '+' : ''}
@@ -157,18 +182,17 @@ function Chart({ card, periods, hover, onHover, grain }) {
 
 export default function StatsView() {
   const weekStart = useWeekStart()
-  const [grain, setGrainState] = useState(readGrain)
-  const setGrain = (g) => {
-    setGrainState(g)
-    try {
-      localStorage.setItem(GRAIN_KEY, g)
-    } catch {
-      /* без памяти */
-    }
-  }
+  const [grain, setGrainState] = useState(() => read('com.stats.grain', 'week'))
+  const setGrain = (g) => (setGrainState(g), write('com.stats.grain', g))
+  // event — шаг в неделе, когда случился; cohort — в неделе заявки, если случился в окне.
+  const [mode, setModeState] = useState(() => read('com.stats.mode', 'event'))
+  const setMode = (v) => (setModeState(v), write('com.stats.mode', v))
+  const [win, setWinState] = useState(() => Number(read('com.stats.window', DEFAULT_WINDOW)) || DEFAULT_WINDOW)
+  const setWin = (v) => (setWinState(v), write('com.stats.window', String(v)))
   const periods = useMemo(() => statPeriods(grain, today(), { weekStart }), [grain, weekStart])
   const need = useMemo(() => monthsFor(periods), [periods])
   const [months, setMonths] = useState(null)
+  const [cohorts, setCohorts] = useState(null)
   const [error, setError] = useState('')
   const [hover, setHover] = useState(null) // индекс периода — линия сразу на всех графиках
   useEffect(() => setHover(null), [periods])
@@ -176,16 +200,22 @@ export default function StatsView() {
   useEffect(() => {
     let gone = false
     setMonths(null)
+    setCohorts(null)
     setError('')
-    Promise.all(need.map(loadMonth))
-      .then((ms) => !gone && setMonths(ms))
+    Promise.all([Promise.all(need.map((m) => loadMonth(m))), mode === 'cohort' ? Promise.all(need.map(loadCohort)) : null])
+      .then(([ms, cs]) => !gone && (setMonths(ms), setCohorts(cs)))
       .catch((e) => !gone && setError(e.message))
     return () => {
       gone = true
     }
-  }, [need])
+  }, [need, mode])
 
-  const stats = useMemo(() => (months ? buildStats(months, periods) : null), [months, periods])
+  const stats = useMemo(() => {
+    if (!months) return null
+    if (mode !== 'cohort') return buildStats(months, periods)
+    return cohorts ? buildCohortStats(months, cohorts, periods, { window: win, today: today() }) : null
+  }, [months, cohorts, periods, mode, win])
+  const cohort = mode === 'cohort'
   const range = periods.length ? `${periods[0].label.split('–')[0]} — ${periods[periods.length - 1].label.split('–').pop()}` : ''
   const lastDay = (weekStart + 6) % 7
 
@@ -200,6 +230,23 @@ export default function StatsView() {
             По месяцам
           </button>
         </div>
+        <div className="rep__tabs">
+          <button className={!cohort ? 'is-active' : ''} onClick={() => setMode('event')} title="Каждый шаг — в неделе, когда он случился">
+            По дате события
+          </button>
+          <button className={cohort ? 'is-active' : ''} onClick={() => setMode('cohort')} title="Шаги заявки — в неделе заявки, если случились в окне">
+            По неделе заявки
+          </button>
+        </div>
+        {cohort && (
+          <div className="rep__tabs" aria-label="Окно атрибуции">
+            {WINDOWS.map((w) => (
+              <button key={w} className={win === w ? 'is-active' : ''} onClick={() => setWin(w)}>
+                {w} дн.
+              </button>
+            ))}
+          </div>
+        )}
         <span className="stat__note">
           {grain === 'week'
             ? `${periods.length} ${plural(periods.length, ['законченная неделя', 'законченные недели', 'законченных недель'])} (${DAYS[weekStart]}–${DAYS[lastDay]}) · ${range}`
@@ -207,7 +254,10 @@ export default function StatsView() {
         </span>
       </div>
       <p className="stat__src">
-        Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок. Начало недели — в «Настройках → Отображение».
+        {cohort
+          ? `По неделе заявки: диалог, квал, примерки и продажа засчитываются неделе заявки, если случились в первые ${win} ${plural(win, ['день', 'дня', 'дней'])} после неё. Свежие недели ещё дозревают — полые точки и пунктир, в тренд и конверсии они не входят. Заявки — те же, что в «Аналитике дохода».`
+          : 'Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок.'}{' '}
+        Начало недели — в «Настройках → Отображение».
       </p>
       {error && <p className="stat__err">Не удалось загрузить: {error}</p>}
       {!stats && !error && <p className="stat__wait">Считаю… до 30 секунд</p>}
@@ -226,6 +276,7 @@ export default function StatsView() {
                       </span>
                     )}
                   </header>
+                  {cohort && c.byDate && <p className="stat__from">{c.byDate}</p>}
                   {i > 0 && c.link && (
                     <p className="stat__from">
                       из «{sec.cards[i - 1].label}»: <b>{linkText(c.link)}</b> {c.link.hint}

@@ -13,7 +13,8 @@ import { sheetMonth, fpMonth, fpWeeks } from '../_shared/finance/sheet.js'
 import { buildEntries, revenueOf } from '../_shared/finance/layer.js'
 import { okladsFromEtalon, etalonFor } from '../_shared/finance/sheetEtalon.js'
 import { computeEtalon, monthSnapshot, sheetCells } from '../_shared/finance/etalon.js'
-import { buildDaily, dialogOf, paidSplit } from '../_shared/analytics/daily.js'
+import { buildDaily, dialogOf, paidSplit, monthDays } from '../_shared/analytics/daily.js'
+import { cohortDeals } from '../_shared/analytics/cohort.js'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -80,24 +81,66 @@ function months(from: string, to: string) {
 }
 
 const ND = '20000000-0000-0000-0000-000000000001'
+const DEAL = 'id, crm_id, contact_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
 const shift = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3600000).toISOString()
 
-/** «Аналитика дохода»: месяцы с from по текущий, по дням (Алматы). */
-async function analytics(db: any, from: string, fin: any, to?: string) {
-  const now = new Date(Date.now() + 5 * 3600000)
-  const today = now.toISOString().slice(0, 10)
-  // Деньги от клиентов по дням (владелец 27.11) = выручка ФП (revenueOf: по дате оплаты, минус эквайринг),
-  // разделённая на факт оплат и доплаты (paidSplit): доплата — не первый платёж клиента по заказу Adesk.
-  const { data: fs } = await db.from('fin_settings').select('config').eq('id', 1).maybeSingle()
-  const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
-  const entries = buildEntries(fin.txs, fin.R, { okladFor: (p: any, m: string) => fin.okladFor(m)?.get(fin.R.itemById.get(p.item_id)?.key) })
-  // Первый платёж по каждому заказу — за всю историю Adesk (с июля 2026), а не только за выгружаемые месяцы.
-  const firstTx = new Map<number, number>()
-  for (const t of await all(db, 'adesk_transactions', 'id, project_id, date, is_planned', (q) =>
-    q.eq('type', 1).eq('is_transfer', false).in('category_id', revenueCats).not('project_id', 'is', null).order('date').order('id'))) {
-    if (t.is_planned) continue
-    if (!firstTx.has(Number(t.project_id))) firstTx.set(Number(t.project_id), t.id)
+function byLead(chats: any[]) {
+  const msgs = new Map<string, any[]>()
+  for (const c of chats) {
+    const k = String(c.lead_id)
+    if (!msgs.has(k)) msgs.set(k, [])
+    msgs.get(k)!.push(c)
   }
+  return msgs
+}
+
+/** Диалоги сделок. Пара Wazzup: переписка часто лежит во второй сделке пары (двойник, is_ignored) — отдаём её считаемой. */
+function dialogsOf(deals: any[], msgs: Map<string, any[]>) {
+  const keptOf = new Map<string, string>()
+  const live = deals.filter((d: any) => !d.is_ignored && d.contact_id)
+  for (const t of deals) {
+    if (!t.is_ignored || !t.contact_id) continue
+    const k = live.find((d: any) => d.contact_id === t.contact_id && Math.abs(Date.parse(d.created_at) - Date.parse(t.created_at)) <= 60000)
+    if (k) keptOf.set(String(t.crm_id), String(k.crm_id))
+  }
+  const merged = new Map<string, any[]>()
+  for (const [id, ms] of msgs) {
+    const k = keptOf.get(id) ?? id
+    if (!merged.has(k)) merged.set(k, [])
+    merged.get(k)!.push(...ms)
+  }
+  return [...merged].map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
+}
+
+/**
+ * «По неделе заявки» (владелец 01.12.2026): сделки, созданные в месяце, с задержками шагов в днях
+ * (cohort.js) — окно атрибуции применяет хаб. Этапы и переписка — этих сделок за всё время.
+ */
+async function cohort(db: any, from: string, to?: string) {
+  const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10)
+  const { groups, stages } = await refs(db)
+  const steps = [stages.qual, stages.set, stages.held].filter(Boolean)
+  const out = []
+  const last = to && to < today.slice(0, 7) ? to : today.slice(0, 7)
+  for (const month of months(from, last)) {
+    const [y, m] = month.split('-').map(Number)
+    const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+    const deals = await all(db, 'deals', DEAL, (q) => q.gte('created_at', shift(`${month}-01T00:00:00Z`, -5)).lt('created_at', shift(`${next}-01T00:00:00Z`, -5)))
+    const ids = deals.filter((d: any) => !d.is_ignored).map((d: any) => d.id)
+    const crm = deals.map((d: any) => d.crm_id).filter(Boolean)
+    const events: any[] = []
+    const chats: any[] = []
+    for (let i = 0; i < ids.length; i += 200)
+      events.push(...(await all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.in('deal_id', ids.slice(i, i + 200)).in('stage_id', steps))))
+    for (let i = 0; i < crm.length; i += 200)
+      chats.push(...(await all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.in('lead_id', crm.slice(i, i + 200)).order('at'))))
+    const dialogs = dialogsOf(deals, byLead(chats))
+    out.push({ month, days: monthDays(month).filter((d) => d <= today), deals: cohortDeals({ deals, events, stages, dialogs, groups }) })
+  }
+  return { ok: true, generated: new Date().toISOString(), months: out }
+}
+
+async function refs(db: any) {
   const [sources, converters, stagesAll] = await Promise.all([
     all(db, 'demand_sources', 'id, name, brand_id', (q) => q.eq('brand_id', ND)),
     all(db, 'converters', 'id, name, demand_source_id, brand_id', (q) => q.eq('brand_id', ND)),
@@ -119,7 +162,26 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
     set: stagesAll.find((s: any) => /назнач/i.test(s.name))?.id,
     held: stagesAll.find((s: any) => /состоял/i.test(s.name))?.id,
   }
-  const DEAL = 'id, crm_id, contact_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id'
+  return { groups, stages }
+}
+
+/** «Аналитика дохода»: месяцы с from по текущий, по дням (Алматы). */
+async function analytics(db: any, from: string, fin: any, to?: string) {
+  const now = new Date(Date.now() + 5 * 3600000)
+  const today = now.toISOString().slice(0, 10)
+  // Деньги от клиентов по дням (владелец 27.11) = выручка ФП (revenueOf: по дате оплаты, минус эквайринг),
+  // разделённая на факт оплат и доплаты (paidSplit): доплата — не первый платёж клиента по заказу Adesk.
+  const { data: fs } = await db.from('fin_settings').select('config').eq('id', 1).maybeSingle()
+  const revenueCats = fs?.config?.revenue_categories ?? [1469454, 1469455]
+  const entries = buildEntries(fin.txs, fin.R, { okladFor: (p: any, m: string) => fin.okladFor(m)?.get(fin.R.itemById.get(p.item_id)?.key) })
+  // Первый платёж по каждому заказу — за всю историю Adesk (с июля 2026), а не только за выгружаемые месяцы.
+  const firstTx = new Map<number, number>()
+  for (const t of await all(db, 'adesk_transactions', 'id, project_id, date, is_planned', (q) =>
+    q.eq('type', 1).eq('is_transfer', false).in('category_id', revenueCats).not('project_id', 'is', null).order('date').order('id'))) {
+    if (t.is_planned) continue
+    if (!firstTx.has(Number(t.project_id))) firstTx.set(Number(t.project_id), t.id)
+  }
+  const { groups, stages } = await refs(db)
   const out = []
   const last = to && to < today.slice(0, 7) ? to : today.slice(0, 7)
   for (const month of months(from, last)) {
@@ -135,12 +197,7 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
       all(db, 'ad_daily_stats', 'day, spend, ad_entity_id, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
       all(db, 'spend_entries', 'spent_on, amount, demand_source_id, converter_id', (q) => q.eq('is_archived', false).gte('spent_on', `${month}-01`).lt('spent_on', `${next}-01`)),
     ])
-    const msgs = new Map<string, any[]>()
-    for (const c of chats) {
-      const k = String(c.lead_id)
-      if (!msgs.has(k)) msgs.set(k, [])
-      msgs.get(k)!.push(c)
-    }
+    const msgs = byLead(chats)
     const byWindow = await all(db, 'deals', DEAL, (q) =>
       q.or(`and(created_at.gte.${start},created_at.lt.${end}),and(sale_at.gte.${start},sale_at.lt.${end})`),
     )
@@ -151,21 +208,7 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
     const deals = [...byWindow]
     for (let i = 0; i < extraIds.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('id', extraIds.slice(i, i + 200)))))
     for (let i = 0; i < extraCrm.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('crm_id', extraCrm.slice(i, i + 200)))))
-    // Пара Wazzup: переписка часто лежит во второй сделке пары (двойник, is_ignored) — отдаём её считаемой.
-    const keptOf = new Map<string, string>()
-    const live = deals.filter((d: any) => !d.is_ignored && d.contact_id)
-    for (const t of deals) {
-      if (!t.is_ignored || !t.contact_id) continue
-      const k = live.find((d: any) => d.contact_id === t.contact_id && Math.abs(Date.parse(d.created_at) - Date.parse(t.created_at)) <= 60000)
-      if (k) keptOf.set(String(t.crm_id), String(k.crm_id))
-    }
-    const merged = new Map<string, any[]>()
-    for (const [id, ms] of msgs) {
-      const k = keptOf.get(id) ?? id
-      if (!merged.has(k)) merged.set(k, [])
-      merged.get(k)!.push(...ms)
-    }
-    const dialogs = [...merged].map(([lead_id, ms]) => ({ lead_id, ...dialogOf(ms) }))
+    const dialogs = dialogsOf(deals, msgs)
     const spend = [
       ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id, ad_id: r.ad_entity_id })),
       ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),
@@ -190,7 +233,8 @@ Deno.serve(async (req) => {
   const isMonth = (v: string | null) => /^\d{4}-\d{2}$/.test(v ?? '')
   const sheet = safeEqual(url.searchParams.get('key') ?? '', Deno.env.get('DDS_SHEET_KEY') ?? '')
   // Хаб (вошедший пользователь с правом отчётов) получает только «Аналитику дохода» — то же, что лист.
-  if (!sheet && !(url.searchParams.get('kind') === 'analytics' && req.method === 'GET' && (await hubUser(req))))
+  const hubKind = ['analytics', 'cohort'].includes(url.searchParams.get('kind') ?? '')
+  if (!sheet && !(hubKind && req.method === 'GET' && (await hubUser(req))))
     return json({ ok: false, error: 'unauthorized' }, 401)
   const from = isMonth(url.searchParams.get('from')) ? url.searchParams.get('from')! : '2026-09'
   const to = isMonth(url.searchParams.get('to')) ? url.searchParams.get('to')! : undefined
@@ -200,6 +244,7 @@ Deno.serve(async (req) => {
   if (req.method === 'POST') return json({ ok: true, ignored: 'эталон ведётся в хабе' })
   try {
     if (url.searchParams.get('kind') === 'analytics') return json(await analytics(db, from, await finance(db, from), to))
+    if (url.searchParams.get('kind') === 'cohort') return json(await cohort(db, from, to))
     const { R, txs, levels, integ, etRow, et, okladFor } = await finance(db, from)
     const now = new Date(Date.now() + 5 * 3600000) // Алматы
     const list = months(from, now.toISOString().slice(0, 7))

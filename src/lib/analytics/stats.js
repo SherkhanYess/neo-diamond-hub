@@ -3,45 +3,49 @@
 // Числа — те же строки dds-sheet?kind=analytics (buildDaily), что пишутся в лист, сложенные по дням.
 import { addDays, weekStartOf } from '../finance/weeks.js'
 
+const DAY = 864e5
+
 const NEW = 'новые клиенты'
 const OLD = 'постоянные клиенты'
 const PROD = 'производство'
 
 // Карточка: label, kind (count | money), parts — строки листа [раздел, строка], значения складываются.
+// co — то же «по неделе заявки» (cohort.js): [сегмент, шаг (нет — все заявки), 'revenue' — сумма]; без co
+// карточка и в этом режиме по дате (byDate — пояснение: бюджет по дню расхода, деньги по дню оплаты).
 export const SECTIONS = [
   {
     key: 'new',
     title: 'Новые клиенты',
     cards: [
-      { label: 'Бюджет', kind: 'money', parts: [[NEW, 'кол-во бюджета']], neutral: true },
-      { label: 'Заявки', parts: [[NEW, 'кол-во заявок']] },
-      { label: 'Состоявшиеся диалоги', parts: [[NEW, 'кол-во состоявшихся диалогов']] },
-      { label: 'Квал-лиды', parts: [[NEW, 'кол-во квалифицированных лидов']] },
-      { label: 'Назначенные примерки', parts: [[NEW, 'кол-во назначенных примерок']] },
-      { label: 'Состоявшиеся примерки', parts: [[NEW, 'кол-во состоявшихся примерок']] },
-      { label: 'Продажи', parts: [[NEW, 'кол-во продаж - новые клиенты']] },
-      { label: 'Сумма продаж', kind: 'money', parts: [[NEW, 'сумма продаж']] },
+      { label: 'Бюджет', kind: 'money', parts: [[NEW, 'кол-во бюджета']], neutral: true, byDate: 'по дню расхода' },
+      { label: 'Заявки', parts: [[NEW, 'кол-во заявок']], co: [['new']] },
+      { label: 'Состоявшиеся диалоги', parts: [[NEW, 'кол-во состоявшихся диалогов']], co: [['new', 'dialog']] },
+      { label: 'Квал-лиды', parts: [[NEW, 'кол-во квалифицированных лидов']], co: [['new', 'qual']] },
+      { label: 'Назначенные примерки', parts: [[NEW, 'кол-во назначенных примерок']], co: [['new', 'set']] },
+      { label: 'Состоявшиеся примерки', parts: [[NEW, 'кол-во состоявшихся примерок']], co: [['new', 'held']] },
+      { label: 'Продажи', parts: [[NEW, 'кол-во продаж - новые клиенты']], co: [['new', 'sale']] },
+      { label: 'Сумма продаж', kind: 'money', parts: [[NEW, 'сумма продаж']], co: [['new', 'sale', 'revenue']] },
     ],
   },
   {
     key: 'old',
     title: 'Постоянные клиенты',
     cards: [
-      { label: 'Исходящие диалоги', parts: [[OLD, 'кол-во исходящих диалогов']] },
-      { label: 'Состоявшиеся диалоги', parts: [[OLD, 'кол-во состоявшихся диалогов']] },
-      { label: 'Квал-лиды', parts: [[OLD, 'кол-во квалифицированных лидов']] },
-      { label: 'Продажи', parts: [[OLD, 'кол-во продаж - постоянные клиенты']] },
-      { label: 'Сумма продаж', kind: 'money', parts: [[OLD, 'сумма продаж']] },
+      { label: 'Исходящие диалоги', parts: [[OLD, 'кол-во исходящих диалогов']], co: [['old', 'out']] },
+      { label: 'Состоявшиеся диалоги', parts: [[OLD, 'кол-во состоявшихся диалогов']], co: [['old', 'dialog']] },
+      { label: 'Квал-лиды', parts: [[OLD, 'кол-во квалифицированных лидов']], co: [['old', 'qual']] },
+      { label: 'Продажи', parts: [[OLD, 'кол-во продаж - постоянные клиенты']], co: [['old', 'sale']] },
+      { label: 'Сумма продаж', kind: 'money', parts: [[OLD, 'сумма продаж']], co: [['old', 'sale', 'revenue']] },
     ],
   },
   {
     key: 'total',
     title: 'Итого по компании',
     cards: [
-      { label: 'Продажи', parts: [[NEW, 'кол-во продаж - новые клиенты'], [OLD, 'кол-во продаж - постоянные клиенты']] },
-      { label: 'Сумма продаж', kind: 'money', parts: [[NEW, 'сумма продаж'], [OLD, 'сумма продаж']] },
+      { label: 'Продажи', parts: [[NEW, 'кол-во продаж - новые клиенты'], [OLD, 'кол-во продаж - постоянные клиенты']], co: [['new', 'sale'], ['old', 'sale']] },
+      { label: 'Сумма продаж', kind: 'money', parts: [[NEW, 'сумма продаж'], [OLD, 'сумма продаж']], co: [['new', 'sale', 'revenue'], ['old', 'sale', 'revenue']] },
       // = выручка ФП: первые платежи по заказам + доплаты.
-      { label: 'Деньги от клиентов', kind: 'money', parts: [[NEW, 'сумма факт оплат'], [OLD, 'сумма факт оплат'], [PROD, 'сумма доплат']], noLink: true },
+      { label: 'Деньги от клиентов', kind: 'money', parts: [[NEW, 'сумма факт оплат'], [OLD, 'сумма факт оплат'], [PROD, 'сумма доплат']], noLink: true, byDate: 'по дню оплаты: с заявками пока не связаны' },
     ],
   },
 ]
@@ -118,8 +122,10 @@ export function trendOf(values) {
 
 /** Связь соседних карточек за весь показанный отрезок: конверсия, цена шага или средний чек. */
 export function linkOf(a, b) {
-  const sa = a.values.reduce((s, v) => s + (v ?? 0), 0)
-  const sb = b.values.reduce((s, v) => s + (v ?? 0), 0)
+  // Только периоды, где есть оба значения (в режиме «по неделе заявки» дозревающие — без значения).
+  const both = a.values.map((v, i) => v != null && b.values[i] != null)
+  const sa = a.values.reduce((s, v, i) => s + (both[i] ? v : 0), 0)
+  const sb = b.values.reduce((s, v, i) => s + (both[i] ? v : 0), 0)
   if (!sa || b.noLink) return null
   const ka = a.kind ?? 'count'
   const kb = b.kind ?? 'count'
@@ -147,6 +153,51 @@ export function buildStats(months, periods) {
         return xs.every((x) => x == null) ? null : xs.reduce((a, x) => a + (x ?? 0), 0)
       })
       return { ...c, kind: c.kind ?? 'count', values, trend: trendOf(values) }
+    })
+    for (let i = 1; i < cards.length; i++) cards[i].link = linkOf(cards[i - 1], cards[i])
+    return { key: sec.key, title: sec.title, cards }
+  })
+}
+
+/**
+ * «По неделе заявки»: шаги заявок периода, случившиеся не позже окна (дней) после заявки.
+ * months — analytics (для карточек без co: бюджет, деньги), cohorts — dds-sheet?kind=cohort
+ * ([{ month, days, deals }]). Период дозревает, пока окно его последней заявки не закончилось
+ * (конец периода + окно ≥ сегодня): точка без значения в тренде и конверсиях, left — сколько дней ждать.
+ */
+export function buildCohortStats(months, cohorts, periods, { window = 14, today }) {
+  const event = buildStats(months, periods)
+  const known = new Set(cohorts.flatMap((c) => c.days))
+  const byDay = new Map()
+  for (const c of cohorts) for (const r of c.deals) {
+    if (!byDay.has(r.day)) byDay.set(r.day, [])
+    byDay.get(r.day).push(r)
+  }
+  const t = String(today).slice(0, 10)
+  const ripe = periods.map((p) => addDays(p.to, window) < t)
+  const left = periods.map((p, i) => (ripe[i] ? 0 : Math.round((Date.parse(addDays(p.to, window)) - Date.parse(t)) / DAY) + 1))
+  const sumOf = (co, p) => {
+    let v = 0
+    let seen = false
+    for (let d = p.from; d <= p.to; d = addDays(d, 1)) {
+      if (!known.has(d)) continue
+      seen = true
+      for (const r of byDay.get(d) ?? []) for (const [seg, step, money] of co) {
+        if (r.seg !== seg || (step && (r[step] == null || r[step] > window))) continue
+        v += money ? r.revenue : 1
+      }
+    }
+    return seen ? v : null
+  }
+  return SECTIONS.map((sec, si) => {
+    const cards = sec.cards.map((c, ci) => {
+      if (!c.co) return { ...event[si].cards[ci], link: null }
+      const all = periods.map((p) => sumOf(c.co, p))
+      // Сами заявки окна не ждут — дозревают только шаги после заявки.
+      const waits = c.co.some(([, step]) => step)
+      const pending = periods.map((_, i) => waits && !ripe[i] && all[i] != null)
+      const values = all.map((v, i) => (pending[i] ? null : v))
+      return { ...c, kind: c.kind ?? 'count', values, raw: all, pending, left: waits ? left : periods.map(() => 0), trend: trendOf(values) }
     })
     for (let i = 1; i < cards.length; i++) cards[i].link = linkOf(cards[i - 1], cards[i])
     return { key: sec.key, title: sec.title, cards }

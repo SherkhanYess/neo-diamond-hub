@@ -32,7 +32,7 @@ export const DIALOG_REPLIES = 3
  * @returns { first_in, first_out — первое сообщение менеджера, reply_at — первое входящее после него,
  *   any_out — первое наше сообщение (и автоответ), any_reply — клиент вообще ответил после него,
  *   n_in — сколько сообщений написал клиент, replies — сколько раз клиент ответил на наши сообщения
- *   (смена «мы → клиент»; бот и менеджер — одинаково «мы») }
+ *   (смена «мы → клиент»; бот и менеджер — одинаково «мы»), dialog_at — когда ответов стало DIALOG_REPLIES }
  */
 export function dialogOf(messages, autoSec = 30) {
   const ms = [...messages].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
@@ -44,10 +44,11 @@ export function dialogOf(messages, autoSec = 30) {
   let any_reply = false
   let n_in = 0
   let replies = 0
+  let dialog_at = null
   let last = null
   for (const m of ms) {
     const t = Date.parse(m.at)
-    if (m.dir === 'in' && last === 'out') replies++
+    if (m.dir === 'in' && last === 'out' && ++replies === DIALOG_REPLIES) dialog_at = m.at
     last = m.dir
     if (m.dir === 'in') {
       n_in++
@@ -62,7 +63,7 @@ export function dialogOf(messages, autoSec = 30) {
     if (!auto) first_out ??= m.at
     prev = { t, kind: auto ? 'auto' : 'mgr' }
   }
-  return { first_in, first_out, reply_at, any_out, any_reply, n_in, replies }
+  return { first_in, first_out, reply_at, any_out, any_reply, n_in, replies, dialog_at }
 }
 
 export function monthDays(month) {
@@ -97,6 +98,17 @@ export function paidSplit(ops, firstTx) {
   return { paid: Math.round(paid * 100) / 100, extra: Math.round(extra * 100) / 100 }
 }
 
+/** Кто заявка: новый клиент, без двойников; диалоги сделок — по crm_id. Общие для листа и когорт. */
+export function leadRules(dialogs, groups) {
+  const dialogOf = new Map(dialogs.map((x) => [String(x.lead_id), x]))
+  const isNew = (d) => !d.is_repeat && d.is_unique !== false
+  // «Без источника» (и пустой источник) — заявка, только если клиент написал 2+ сообщения
+  // (владелец 26.11: одно «здравствуйте» и тишина — холодное обращение, не заявка).
+  const sourceless = (d) => !d.demand_source_id || d.demand_source_id === groups.none
+  const isLead = (d) => isNew(d) && (!sourceless(d) || (dialogOf.get(String(d.crm_id))?.n_in || 0) >= 2)
+  return { dialogOf, isNew, sourceless, isLead }
+}
+
 export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map(), extra = new Map() }) {
   const days = monthDays(month)
   const live = new Set(days.filter((d) => d <= today))
@@ -106,13 +118,8 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
     if (inMonth(d)) m.set(d, (m.get(d) || 0) + v)
   }
   const ok = deals.filter((d) => !d.is_ignored)
-  const isNew = (d) => !d.is_repeat && d.is_unique !== false
-  // «Без источника» (и пустой источник) — заявка, только если клиент написал 2+ сообщения
-  // (владелец 26.11: одно «здравствуйте» и тишина — холодное обращение, не заявка).
-  const sourceless = (d) => !d.demand_source_id || d.demand_source_id === groups.none
-  const isLead = (d) => isNew(d) && (!sourceless(d) || (dialogOf.get(String(d.crm_id))?.n_in || 0) >= 2)
+  const { isNew, isLead, sourceless, dialogOf } = leadRules(dialogs, groups)
   const byId = new Map(ok.map((d) => [d.id, d]))
-  const dialogOf = new Map(dialogs.map((x) => [String(x.lead_id), x]))
   const conv = (d, ids) => ids.includes(d.converter_id)
 
   // Бюджет

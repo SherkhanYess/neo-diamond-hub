@@ -89,3 +89,8 @@
   .stat__grid { grid-template-columns: minmax(0, 1fr); }
   .stat__card { padding: var(--space-3); }
 }
+
+/* «По неделе заявки»: дозревающие недели — пунктир и полые точки, в тренд и конверсии не входят. */
+.stat__line.is-pending { stroke: var(--ink-400); stroke-dasharray: 4 4; }
+.stat__dot.is-pending { fill: var(--paper-000); stroke: var(--ink-400); }
+.stat__tip .stat__ripe { color: var(--ink-400); font-style: italic; }
