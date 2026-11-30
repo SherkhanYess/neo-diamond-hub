@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { statPeriods, monthsFor, buildStats } from '../../lib/analytics/stats'
 import { useWeekStart } from '../../lib/v2/useWeekStart'
@@ -68,9 +68,9 @@ function linkText(l) {
 const TREND = { up: '↑ рост', down: '↓ падение', flat: '→ ровно' }
 
 function Chart({ card, periods }) {
-  const W = 320
-  const H = 150
-  const pad = { l: 10, r: 10, t: 22, b: 34 }
+  const W = 400
+  const H = 220
+  const pad = { l: 12, r: 12, t: 26, b: 40 }
   const vals = card.values
   const known = vals.filter((v) => v != null)
   const max = Math.max(...known, 0)
@@ -88,7 +88,7 @@ function Chart({ card, periods }) {
   if (cur.length) segs.push(cur)
   const line = (ps) => ps.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('')
   const base = y(Math.max(min, 0))
-  const step = Math.ceil(vals.length / 4)
+  const step = Math.ceil(vals.length / 6)
   const t = card.trend.line
   const last = pts.length - 1
   const u = unitOf(card)
@@ -110,10 +110,10 @@ function Chart({ card, periods }) {
       {pts.map((p, i) =>
         p ? (
           <g key={i}>
-            <circle className={`stat__dot ${i === last ? 'is-last' : ''}`} cx={p[0]} cy={p[1]} r={i === last ? 3.5 : 2.5}>
+            <circle className={`stat__dot ${i === last ? 'is-last' : ''}`} cx={p[0]} cy={p[1]} r={i === last ? 4.5 : 3}>
               <title>{`${periods[i].label}: ${full(card.kind, vals[i])}`}</title>
             </circle>
-            <text className="stat__val" x={p[0]} y={below(i) ? p[1] + 13 : p[1] - 7} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+            <text className="stat__val" x={p[0]} y={below(i) ? p[1] + 17 : p[1] - 9} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
               {fmt(vals[i])}
             </text>
           </g>
@@ -121,7 +121,7 @@ function Chart({ card, periods }) {
       )}
       {periods.map((p, i) =>
         i % step === (vals.length - 1) % step ? (
-          <text key={p.key} className="stat__axis" x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+          <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
             {p.short}
           </text>
         ) : null
@@ -180,39 +180,48 @@ export default function StatsView() {
         </span>
       </div>
       <p className="stat__src">
-        Источник — «Аналитика дохода»: те же числа, что в таблице. Между карточками — конверсия (или цена шага, средний чек) за весь показанный срок. Начало недели — в «Настройках → Отображение».
+        Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке: последний период и изменение к предыдущему; «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок. Начало недели — в «Настройках → Отображение».
       </p>
       {error && <p className="stat__err">Не удалось загрузить: {error}</p>}
       {!stats && !error && <p className="stat__wait">Считаю… до 30 секунд</p>}
       {stats?.map((sec) => (
         <section className={`stat__sec stat__sec--${sec.key}`} key={sec.key}>
           <h3 className="stat__title">{sec.title}</h3>
-          <div className="stat__row">
-            {sec.cards.map((c, i) => (
-              <Fragment key={c.label}>
-                {i > 0 && (
-                  <div className="stat__link" title={c.link?.hint}>
-                    <span aria-hidden>→</span>
-                    {c.link && <b>{linkText(c.link)}</b>}
-                    {c.link && <small>{c.link.hint}</small>}
-                  </div>
-                )}
-                <article className="stat__card">
+          <div className="stat__grid">
+            {sec.cards.map((c, i) => {
+              const vals = c.values
+              const lastV = vals[vals.length - 1]
+              const prevV = vals[vals.length - 2]
+              const delta = lastV != null && prevV ? (lastV - prevV) / Math.abs(prevV) : null
+              return (
+                <article className="stat__card" key={c.label}>
                   <header>
-                    <h4>
-                      {c.label}
-                      {unitOf(c).label && <small className="stat__unit">, {unitOf(c).label}</small>}
-                    </h4>
+                    <h4>{c.label}</h4>
                     {c.trend.dir && (
                       <span className={`stat__badge is-${c.neutral ? 'flat' : c.trend.dir}`} title="Наклон линии тренда за показанный срок; меньше 2% — ровно">
                         {TREND[c.trend.dir]}
                       </span>
                     )}
                   </header>
+                  <div className="stat__kpi">
+                    <b>{full(c.kind, lastV)}</b>
+                    {delta != null && (
+                      <span className={`stat__delta ${c.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 ? 'is-up' : 'is-down'}`}>
+                        {delta > 0 ? '+' : ''}
+                        {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
+                      </span>
+                    )}
+                  </div>
+                  {i > 0 && c.link && (
+                    <p className="stat__from">
+                      из «{sec.cards[i - 1].label}»: <b>{linkText(c.link)}</b> {c.link.hint}
+                    </p>
+                  )}
                   <Chart card={c} periods={periods} />
+                  {unitOf(c).label && <span className="stat__unit">подписи — {unitOf(c).label}</span>}
                 </article>
-              </Fragment>
-            ))}
+              )
+            })}
           </div>
         </section>
       ))}
