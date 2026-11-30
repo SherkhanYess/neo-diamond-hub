@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { statPeriods, monthsFor, buildStats } from '../../lib/analytics/stats'
-import { WEEKDAYS } from '../../lib/finance/weeks'
 import { useWeekStart } from '../../lib/v2/useWeekStart'
 import './Stats.css'
 
@@ -41,6 +40,16 @@ function short(kind, v) {
   }
   return Math.round(v).toLocaleString('ru-RU')
 }
+
+/** Единица карточки — по наибольшему значению: подписи точек без «млн»/«тыс» (не налезают). */
+function unitOf(card) {
+  const max = Math.max(0, ...card.values.filter((v) => v != null).map(Math.abs))
+  const money = card.kind === 'money'
+  if (max >= 1e6) return { div: 1e6, digits: 1, label: money ? 'млн ₸' : 'млн' }
+  if (max >= 1e4) return { div: 1e3, digits: 0, label: money ? 'тыс ₸' : 'тыс' }
+  return { div: 1, digits: 0, label: money ? '₸' : '' }
+}
+const DAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 const full = (kind, v) => (v == null ? 'нет данных' : `${Math.round(v).toLocaleString('ru-RU')}${kind === 'money' ? ' ₸' : ''}`)
 
 function linkText(l) {
@@ -54,7 +63,7 @@ const TREND = { up: '↑ рост', down: '↓ падение', flat: '→ ро�
 function Chart({ card, periods }) {
   const W = 320
   const H = 150
-  const pad = { l: 10, r: 10, t: 22, b: 24 }
+  const pad = { l: 10, r: 10, t: 22, b: 34 }
   const vals = card.values
   const known = vals.filter((v) => v != null)
   const max = Math.max(...known, 0)
@@ -75,6 +84,13 @@ function Chart({ card, periods }) {
   const step = Math.ceil(vals.length / 4)
   const t = card.trend.line
   const last = pts.length - 1
+  const u = unitOf(card)
+  const fmt = (v) => (v / u.div).toLocaleString('ru-RU', { maximumFractionDigits: u.digits })
+  // Подпись под точкой, если точка ниже соседей (провал), иначе над ней.
+  const below = (i) => {
+    const n = [vals[i - 1], vals[i + 1]].filter((v) => v != null)
+    return n.length > 0 && n.every((v) => v > vals[i])
+  }
   return (
     <svg className="stat__svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={card.label}>
       {segs.map((s, i) => (
@@ -90,8 +106,8 @@ function Chart({ card, periods }) {
             <circle className={`stat__dot ${i === last ? 'is-last' : ''}`} cx={p[0]} cy={p[1]} r={i === last ? 3.5 : 2.5}>
               <title>{`${periods[i].label}: ${full(card.kind, vals[i])}`}</title>
             </circle>
-            <text className="stat__val" x={p[0]} y={p[1] - 7} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
-              {short(card.kind, vals[i])}
+            <text className="stat__val" x={p[0]} y={below(i) ? p[1] + 13 : p[1] - 7} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+              {fmt(vals[i])}
             </text>
           </g>
         ) : null
@@ -152,7 +168,7 @@ export default function StatsView() {
         </div>
         <span className="stat__note">
           {grain === 'week'
-            ? `${periods.length} законченных недель (${WEEKDAYS[weekStart].slice(0, 2).toLowerCase()}–${WEEKDAYS[lastDay].slice(0, 2).toLowerCase()}) · ${range}`
+            ? `${periods.length} законченных недель (${DAYS[weekStart]}–${DAYS[lastDay]}) · ${range}`
             : `${periods.length} законченных месяцев${periods.length ? ` · ${periods[0].label} — ${periods[periods.length - 1].label}` : ''}`}
         </span>
       </div>
@@ -176,7 +192,10 @@ export default function StatsView() {
                 )}
                 <article className="stat__card">
                   <header>
-                    <h4>{c.label}</h4>
+                    <h4>
+                      {c.label}
+                      {unitOf(c).label && <small className="stat__unit">, {unitOf(c).label}</small>}
+                    </h4>
                     {c.trend.dir && (
                       <span className={`stat__badge is-${c.neutral ? 'flat' : c.trend.dir}`} title="Наклон линии тренда за показанный срок; меньше 2% — ровно">
                         {TREND[c.trend.dir]}

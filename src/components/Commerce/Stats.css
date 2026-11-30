@@ -31,6 +31,7 @@
 }
 .stat__card header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1); }
 .stat__card h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.stat__unit { font-weight: 400; color: var(--ink-400); }
 .stat__badge { font-size: 12px; white-space: nowrap; color: var(--ink-400); }
 .stat__badge.is-up { color: #1e6440; }
 .stat__badge.is-down { color: #b3261e; }
