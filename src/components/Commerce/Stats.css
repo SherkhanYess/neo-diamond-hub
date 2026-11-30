@@ -50,7 +50,7 @@
 .stat__dot { fill: var(--paper-000); stroke: var(--ink-800); stroke-width: 1.6; }
 .stat__dot.is-last { fill: var(--champagne-700); stroke: var(--champagne-700); }
 .stat__val { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-600); }
-.stat__axis { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-400); }
+.stat__axis { font-family: var(--font-mono); font-size: 9.5px; fill: var(--ink-400); }
 
 @media (max-width: 1100px) {
   .stat__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

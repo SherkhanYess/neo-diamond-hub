@@ -88,7 +88,6 @@ function Chart({ card, periods }) {
   if (cur.length) segs.push(cur)
   const line = (ps) => ps.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('')
   const base = y(Math.max(min, 0))
-  const step = Math.ceil(vals.length / 6)
   const t = card.trend.line
   const last = pts.length - 1
   const u = unitOf(card)
@@ -119,13 +118,13 @@ function Chart({ card, periods }) {
           </g>
         ) : null
       )}
-      {periods.map((p, i) =>
-        i % step === (vals.length - 1) % step ? (
-          <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
-            {p.short}
-          </text>
-        ) : null
-      )}
+      {/* Подпись под каждой точкой — каждая неделя (месяц) видна. */}
+      {periods.map((p, i) => (
+        <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+          <title>{p.label}</title>
+          {p.short}
+        </text>
+      ))}
     </svg>
   )
 }
