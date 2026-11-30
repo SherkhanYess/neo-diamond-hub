@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useSession } from '../../context/SessionContext'
 import { useToast } from '../common/Toast'
 import { getDisplaySettings, updateDisplaySettings } from '../../lib/api/settings'
+import { WEEKDAYS } from '../../lib/finance/weeks'
+import { setWeekStart } from '../../lib/v2/useWeekStart'
 
 export default function Display() {
   const { profile } = useSession()
@@ -27,6 +29,7 @@ export default function Display() {
       },
       profile?.id
     )
+    setWeekStart(Number(form.week_start))
     toast.show({ message: 'Настройки отображения сохранены.' })
   }
 
@@ -45,10 +48,13 @@ export default function Display() {
         <input className="input" value={form.currency} onChange={(e) => set('currency', e.target.value)} />
       </div>
       <div className="field">
-        <label>Начало недели</label>
+        <label>Начало недели (недели хаба, графиков и недельного ФП в таблице)</label>
         <select className="select" value={form.week_start} onChange={(e) => set('week_start', e.target.value)}>
-          <option value={1}>Понедельник</option>
-          <option value={0}>Воскресенье</option>
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+            <option key={d} value={d}>
+              {WEEKDAYS[d]}
+            </option>
+          ))}
         </select>
       </div>
       <div className="field">

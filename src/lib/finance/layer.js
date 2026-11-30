@@ -6,6 +6,7 @@
 //   начисления (плановые операции — только с подтверждённым начислением, как ОПиУ Adesk).
 // Справочник «статья → фонд» (classify) один на все блоки.
 import { classify, partsOf } from './classify.js'
+import { isWeekEnd } from './weeks.js'
 
 const round2 = (v) => Math.round(v * 100) / 100
 export const monthOf = (d) => String(d ?? '').slice(0, 7)
@@ -197,16 +198,15 @@ export const monthEnd = (month) => `${month}-${String(daysIn(month)).padStart(2,
 const RU_MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 
 /**
- * Недели месяца: понедельник–воскресенье, обрезанные границей месяца (1–2 ноября — своя неделя),
- * поэтому сумма недель = месяц.
+ * Недели месяца (начало — weekStart из настроек, по умолчанию пн), обрезанные границей месяца
+ * (1–2 ноября — своя неделя), поэтому сумма недель = месяц.
  */
-export function weeksOf(month) {
+export function weeksOf(month, weekStart = 1) {
   const n = daysIn(month)
   const out = []
   let start = 1
   for (let d = 1; d <= n; d++) {
-    const wd = new Date(`${month}-${String(d).padStart(2, '0')}T00:00:00Z`).getUTCDay() // 0 — вс
-    if (wd === 0 || d === n) {
+    if (isWeekEnd(`${month}-${String(d).padStart(2, '0')}`, weekStart) || d === n) {
       const from = `${month}-${String(start).padStart(2, '0')}`
       const to = `${month}-${String(d).padStart(2, '0')}`
       const mon = RU_MON[Number(month.slice(5, 7)) - 1]

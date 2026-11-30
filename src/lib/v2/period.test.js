@@ -12,6 +12,10 @@ describe('period', () => {
     expect(presetPeriod('lastMonth', now)).toEqual({ from: '2026-10-01', to: '2026-10-31' })
     expect(presetOf({ from: '2026-11-01', to: '2026-11-30' }, now)).toBe('thisMonth')
     expect(presetOf({ from: '2026-11-02', to: '2026-11-03' }, now)).toBeNull()
+    // 11.11.2026 — среда. Неделя с пн и с пт (настройка «Начало недели»).
+    expect(presetPeriod('thisWeek', now)).toEqual({ from: '2026-11-09', to: '2026-11-15' })
+    expect(presetPeriod('lastWeek', now, 5)).toEqual({ from: '2026-10-30', to: '2026-11-05' })
+    expect(presetOf({ from: '2026-11-06', to: '2026-11-12' }, now, 5)).toBe('thisWeek')
   })
   it('дни, недели и границы запроса', () => {
     const d = periodDays({ from: '2026-10-30', to: '2026-11-08' })

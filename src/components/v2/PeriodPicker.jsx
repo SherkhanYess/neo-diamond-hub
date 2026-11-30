@@ -1,11 +1,13 @@
 import { usePeriod } from '../../context/PeriodContext'
 import { PRESETS, presetPeriod, presetOf, periodLabel } from '../../lib/v2/period'
+import { useWeekStart } from '../../lib/v2/useWeekStart'
 import './PeriodPicker.css'
 
 // Период отчёта: быстрые кнопки и произвольные даты «с … по …».
 export default function PeriodPicker() {
   const { period, setPeriod } = usePeriod()
-  const active = presetOf(period)
+  const weekStart = useWeekStart()
+  const active = presetOf(period, new Date(), weekStart)
   return (
     <div className="period" role="group" aria-label="Период">
       <div className="period__presets">
@@ -14,7 +16,7 @@ export default function PeriodPicker() {
             key={p.key}
             type="button"
             className={`period__chip ${active === p.key ? 'is-active' : ''}`}
-            onClick={() => setPeriod(presetPeriod(p.key))}
+            onClick={() => setPeriod(presetPeriod(p.key, new Date(), weekStart))}
           >
             {p.label}
           </button>

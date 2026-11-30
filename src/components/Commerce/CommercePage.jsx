@@ -13,6 +13,7 @@ import KpiCards from '../v2/KpiCards'
 import MultiSelect from '../Reports/MultiSelect'
 import PulseTable from '../v2/PulseTable'
 import IncomeAnalytics from './IncomeAnalytics'
+import StatsView from './StatsView'
 import { funnelRows, commerceRows, plannedStageCounts, spendByDay } from '../../lib/v2/pulse'
 import { loadMarketingPlan } from '../../lib/v2/loaders'
 import '../v2/v2.css'
@@ -49,6 +50,7 @@ const VIEWS = [
   { key: 'general', label: 'Общий' },
   { key: 'rnp', label: 'РнП' },
   { key: 'income', label: 'Аналитика дохода' },
+  { key: 'stats', label: 'Статистика' },
 ]
 
 function readLs(key, fallback) {
@@ -229,6 +231,8 @@ export default function CommercePage() {
       </div>
       {view === 'income' ? (
         <IncomeAnalytics />
+      ) : view === 'stats' ? (
+        <StatsView />
       ) : (
       <>
       <div className="v2__controls">

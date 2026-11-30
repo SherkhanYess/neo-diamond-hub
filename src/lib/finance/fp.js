@@ -12,6 +12,7 @@
 // цели — хорошо (минус процента — зелёный), у расходов — наоборот.
 // Чистая прибыль = выручка − все расходы, кроме фондов владельца.
 import { revenueOf, factsOf, monthsBetween, monthEnd, weeksOf, monthOf } from './layer.js'
+import { weeksCovering } from './weeks.js'
 
 const div = (a, b) => (b ? a / b : 0)
 
@@ -113,7 +114,7 @@ export function buildFp({ entries, et, R, period, revenueCats }) {
  * (справочно: внутри недели закупки скачут).
  * @param etalonFor (month) → эталон месяца из таблицы
  */
-export function buildSeries({ entries, etalonFor, R, firstMonth, today, revenueCats }) {
+export function buildSeries({ entries, etalonFor, R, firstMonth, today, revenueCats, weekStart = 1 }) {
   const cur = monthOf(today)
   const point = (fp, key, label, partial) => ({
     key,
@@ -137,18 +138,18 @@ export function buildSeries({ entries, etalonFor, R, firstMonth, today, revenueC
     if (!et) continue
     const to = m === cur ? String(today).slice(0, 10) : monthEnd(m)
     months.push(point(buildFp({ entries, et, R, period: { from: `${m}-01`, to }, revenueCats }), m, m, m === cur))
-    for (const w of weeksOf(m)) {
+    for (const w of weeksOf(m, weekStart)) {
       if (w.from > String(today).slice(0, 10)) break
       const wTo = w.to > String(today).slice(0, 10) ? String(today).slice(0, 10) : w.to
       const mon = w.label.split(' ').pop()
       mtd.push(point(buildFp({ entries, et, R, period: { from: `${m}-01`, to: wTo, prorate: true }, revenueCats }), w.key, `1–${Number(wTo.slice(8, 10))} ${mon}`, wTo !== w.to))
     }
   }
-  // Недели — только полные пн–вс, через границу месяца (владелец 24.11.2026: «все недели ровно», как
-  // в листе «фп план/факт неделя»). Неделя — в месяце своего четверга (там большая часть дней): по нему
+  // Недели — только полные (7 дней с дня из настроек), через границу месяца (владелец 24.11.2026: «все
+  // недели ровно», как в листе «фп план/факт неделя»). Неделя — в месяце среднего дня (там большая часть дней): по нему
   // эталон и подпись; начисляемое помесячно — долей дней в каждом из месяцев (factsOf, prorate).
   const t = String(today).slice(0, 10)
-  for (const w of fullWeeks(`${firstMonth}-01`, t)) {
+  for (const w of fullWeeks(`${firstMonth}-01`, t, weekStart)) {
     const et = etalonFor(w.month)
     if (!et) continue
     const wTo = w.to > t ? t : w.to
@@ -158,17 +159,16 @@ export function buildSeries({ entries, etalonFor, R, firstMonth, today, revenueC
 }
 
 const RU_MON_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
-/** Полные недели пн–вс от недели с днём from до недели с днём to; month — месяц четверга. */
-export function fullWeeks(from, to) {
-  const day = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+/** Полные недели (начало — weekStart, lib/finance/weeks.js) от недели с днём from до недели с днём to; month — месяц среднего дня. */
+export function fullWeeks(from, to, weekStart = 1) {
   const dm = (d) => `${Number(d.slice(8, 10))} ${RU_MON_SHORT[Number(d.slice(5, 7)) - 1]}`
-  const out = []
-  for (let mon = day(from, -((new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7)); mon <= to; mon = day(mon, 7)) {
-    const sun = day(mon, 6)
-    const label = mon.slice(5, 7) === sun.slice(5, 7) ? `${Number(mon.slice(8, 10))}–${dm(sun)}` : `${dm(mon)} – ${dm(sun)}`
-    out.push({ key: mon, month: day(mon, 3).slice(0, 7), from: mon, to: sun, label })
-  }
-  return out
+  return weeksCovering(from, to, weekStart).map((w) => ({
+    key: w.from,
+    month: w.month,
+    from: w.from,
+    to: w.to,
+    label: w.from.slice(5, 7) === w.to.slice(5, 7) ? `${Number(w.from.slice(8, 10))}–${dm(w.to)}` : `${dm(w.from)} – ${dm(w.to)}`,
+  }))
 }
 
 /**

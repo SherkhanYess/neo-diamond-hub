@@ -30,6 +30,7 @@ import FpView from './FpView'
 import LevelView from './LevelView'
 import NeedView from './NeedView'
 import EtalonView from './EtalonView'
+import { useWeekStart } from '../../lib/v2/useWeekStart'
 import './Finance.css'
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
@@ -65,6 +66,7 @@ const readTab = () => {
 // бренда здесь не действует.
 export default function FinancePage() {
   const { profile, caps } = useSession()
+  const weekStart = useWeekStart()
   const ownerOk = can(caps, 'finance_owner')
   const [tab, setTab] = useState(readTab)
   const [month, setMonth] = useState(() => todayIso().slice(0, 7))
@@ -130,7 +132,7 @@ export default function FinancePage() {
       }
       return cache.get(v.id)
     }
-    const series = et ? buildSeries({ entries, etalonFor: etFor, R, firstMonth: FIRST, today, revenueCats: revCats }) : { months: [], weeks: [], mtd: [] }
+    const series = et ? buildSeries({ entries, etalonFor: etFor, R, firstMonth: FIRST, today, revenueCats: revCats, weekStart }) : { months: [], weeks: [], mtd: [] }
     const owner = ownerFunds(series.months, {
       start: settings.owner_start,
       opening: settings.owner_opening,
@@ -158,7 +160,7 @@ export default function FinancePage() {
     const orders = openOrders({ entries, projects, et })
     const cash = cashNow(refs.raw.accounts)
     return { R, et, entries, calcFor, series, owner, hints, curVersion, actRevenue, okladsFor, orders, cash }
-  }, [base, levels, sheet, today])
+  }, [base, levels, sheet, today, weekStart])
 
   const dds = useMemo(() => {
     if (!calc || opening == null) return null

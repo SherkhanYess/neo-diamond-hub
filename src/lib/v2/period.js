@@ -22,6 +22,8 @@ export const PRESETS = [
   { key: 'yesterday', label: 'Вчера' },
   { key: 'last7', label: '7 дней' },
   { key: 'last30', label: '30 дней' },
+  { key: 'thisWeek', label: 'Эта неделя' },
+  { key: 'lastWeek', label: 'Прошлая неделя' },
   { key: 'thisMonth', label: 'Этот месяц' },
   { key: 'lastMonth', label: 'Прошлый месяц' },
 ]
@@ -34,9 +36,15 @@ export function monthPeriod(month) {
   return { from: ymd(new Date(y, m, 1)), to: ymd(new Date(y, m, daysInMonth(y, m))) }
 }
 
-export function presetPeriod(key, now = new Date()) {
+// weekStart — начало недели из настроек (0 — вс … 6 — сб).
+export function presetPeriod(key, now = new Date(), weekStart = 1) {
   const today = ymd(now)
+  const ws = addDays(today, -((now.getDay() - weekStart + 7) % 7))
   switch (key) {
+    case 'thisWeek':
+      return { from: ws, to: addDays(ws, 6) }
+    case 'lastWeek':
+      return { from: addDays(ws, -7), to: addDays(ws, -1) }
     case 'today':
       return { from: today, to: today }
     case 'yesterday': {
@@ -56,9 +64,9 @@ export function presetPeriod(key, now = new Date()) {
 }
 
 /** Какой пресет совпадает с периодом (для подсветки кнопки), иначе null. */
-export function presetOf(p, now = new Date()) {
+export function presetOf(p, now = new Date(), weekStart = 1) {
   return PRESETS.find((x) => {
-    const q = presetPeriod(x.key, now)
+    const q = presetPeriod(x.key, now, weekStart)
     return q.from === p.from && q.to === p.to
   })?.key ?? null
 }

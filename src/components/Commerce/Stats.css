@@ -1,0 +1,64 @@
+/* «Статистика»: карточки-графики в ряд со стрелками конверсий. Брендбук: ink — линии, champagne —
+   только последняя точка, рост/падение — цвета план/факта (Reports.css .pf--good/.pf--bad). */
+.stat__head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.stat__note { color: var(--ink-400); font-size: 13px; }
+.stat__src { color: var(--ink-400); font-size: 13px; margin: var(--space-2) 0 var(--space-4); max-width: 680px; }
+.stat__err { color: #b3261e; }
+.stat__wait { color: var(--ink-400); }
+
+.stat__sec { margin-bottom: var(--space-5); }
+.stat__title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--space-2);
+}
+.stat__row {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  padding: 2px 2px var(--space-2);
+  scroll-snap-type: x proximity;
+}
+.stat__card {
+  flex: 0 0 300px;
+  background: var(--paper-000);
+  border: 1px solid var(--ink-100);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  scroll-snap-align: start;
+}
+.stat__card header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1); }
+.stat__card h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.stat__badge { font-size: 12px; white-space: nowrap; color: var(--ink-400); }
+.stat__badge.is-up { color: #1e6440; }
+.stat__badge.is-down { color: #b3261e; }
+
+.stat__link {
+  flex: 0 0 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--ink-400);
+  text-align: center;
+}
+.stat__link span { font-size: 18px; }
+.stat__link b { font-family: var(--font-mono); font-weight: 500; font-size: 12px; color: var(--ink-800); }
+.stat__link small { font-size: 11px; }
+
+.stat__svg { width: 100%; height: auto; display: block; overflow: visible; }
+.stat__area { fill: var(--ink-100); opacity: 0.6; }
+.stat__line { fill: none; stroke: var(--ink-800); stroke-width: 1.6; stroke-linejoin: round; }
+.stat__trend { stroke: var(--ink-400); stroke-width: 1; stroke-dasharray: 4 4; }
+.stat__dot { fill: var(--paper-000); stroke: var(--ink-800); stroke-width: 1.4; }
+.stat__dot.is-last { fill: var(--champagne-700); stroke: var(--champagne-700); }
+.stat__val { font-family: var(--font-mono); font-size: 9px; fill: var(--ink-600); }
+.stat__axis { font-family: var(--font-mono); font-size: 9px; fill: var(--ink-400); }
+
+@media (max-width: 600px) {
+  .stat__card { flex-basis: 260px; }
+  .stat__link { flex-basis: 56px; }
+}
