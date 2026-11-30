@@ -50,6 +50,13 @@ function unitOf(card) {
   return { div: 1, digits: 0, label: money ? '₸' : '' }
 }
 const DAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+const plural = (n, [one, few, many]) => {
+  const m10 = n % 10
+  const m100 = n % 100
+  if (m10 === 1 && m100 !== 11) return one
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few
+  return many
+}
 const full = (kind, v) => (v == null ? 'нет данных' : `${Math.round(v).toLocaleString('ru-RU')}${kind === 'money' ? ' ₸' : ''}`)
 
 function linkText(l) {
@@ -168,8 +175,8 @@ export default function StatsView() {
         </div>
         <span className="stat__note">
           {grain === 'week'
-            ? `${periods.length} законченных недель (${DAYS[weekStart]}–${DAYS[lastDay]}) · ${range}`
-            : `${periods.length} законченных месяцев${periods.length ? ` · ${periods[0].label} — ${periods[periods.length - 1].label}` : ''}`}
+            ? `${periods.length} ${plural(periods.length, ['законченная неделя', 'законченные недели', 'законченных недель'])} (${DAYS[weekStart]}–${DAYS[lastDay]}) · ${range}`
+            : `${periods.length} ${plural(periods.length, ['законченный месяц', 'законченных месяца', 'законченных месяцев'])}${periods.length ? ` · ${periods[0].label} — ${periods[periods.length - 1].label}` : ''}`}
         </span>
       </div>
       <p className="stat__src">
