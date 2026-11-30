@@ -70,7 +70,7 @@ const TREND = { up: '↑ рост', down: '↓ падение', flat: '→ ро�
 function Chart({ card, periods }) {
   const W = 400
   const H = 220
-  const pad = { l: 12, r: 12, t: 26, b: 40 }
+  const pad = { l: 16, r: 16, t: 26, b: 40 }
   const vals = card.values
   const known = vals.filter((v) => v != null)
   const max = Math.max(...known, 0)
@@ -120,7 +120,7 @@ function Chart({ card, periods }) {
       )}
       {/* Подпись под каждой точкой — каждая неделя (месяц) видна. */}
       {periods.map((p, i) => (
-        <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>
+        <text key={p.key} className="stat__axis" x={x(i)} y={H - 8} textAnchor="middle">
           <title>{p.label}</title>
           {p.short}
         </text>
