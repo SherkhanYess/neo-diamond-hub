@@ -180,7 +180,7 @@ export default function StatsView() {
         </span>
       </div>
       <p className="stat__src">
-        Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке: последний период и изменение к предыдущему; «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок. Начало недели — в «Настройках → Отображение».
+        Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок. Начало недели — в «Настройках → Отображение».
       </p>
       {error && <p className="stat__err">Не удалось загрузить: {error}</p>}
       {!stats && !error && <p className="stat__wait">Считаю… до 30 секунд</p>}
@@ -189,10 +189,6 @@ export default function StatsView() {
           <h3 className="stat__title">{sec.title}</h3>
           <div className="stat__grid">
             {sec.cards.map((c, i) => {
-              const vals = c.values
-              const lastV = vals[vals.length - 1]
-              const prevV = vals[vals.length - 2]
-              const delta = lastV != null && prevV ? (lastV - prevV) / Math.abs(prevV) : null
               return (
                 <article className="stat__card" key={c.label}>
                   <header>
@@ -203,15 +199,6 @@ export default function StatsView() {
                       </span>
                     )}
                   </header>
-                  <div className="stat__kpi">
-                    <b>{full(c.kind, lastV)}</b>
-                    {delta != null && (
-                      <span className={`stat__delta ${c.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 ? 'is-up' : 'is-down'}`}>
-                        {delta > 0 ? '+' : ''}
-                        {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
-                      </span>
-                    )}
-                  </div>
                   {i > 0 && c.link && (
                     <p className="stat__from">
                       из «{sec.cards[i - 1].label}»: <b>{linkText(c.link)}</b> {c.link.hint}
