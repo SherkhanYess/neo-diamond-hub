@@ -50,6 +50,26 @@ export const SECTIONS = [
   },
 ]
 
+// Маркетинг → «По неделям» (владелец 01.12.2026: бюджет перенесли на профиль — заявок меньше, зато квал
+// дешевле; видеть это по неделям). Только «по неделе заявки»: квалы по конвертерам есть лишь в когортах.
+// Расход — строки бюджета листа по конвертеру; ratio — карточка-отношение двух карточек раздела.
+const CONVERTERS = [
+  ['wa', 'Реклама → WhatsApp', 'Таргет вотсап'],
+  ['profile', 'Профиль (bio, сторис)', 'Таргет на профиль'],
+  ['site', 'Сайт-каталог', 'Таргет сайт'],
+]
+export const CONVERTER_SECTIONS = CONVERTERS.map(([via, title, budget]) => ({
+  key: via,
+  title,
+  cards: [
+    { label: 'Расход', kind: 'money', parts: [[NEW, budget, 'кол-во бюджета']], neutral: true, byDate: 'по дню расхода' },
+    { label: 'Заявки', co: [['new', null, null, via]] },
+    { label: 'Квал-лиды', co: [['new', 'qual', null, via]] },
+    { label: 'Продажи', co: [['new', 'sale', null, via]] },
+    { label: 'Цена квала', kind: 'money', ratio: ['Расход', 'Квал-лиды'], inverse: true, noLink: true },
+  ],
+}))
+
 const RU_MON = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`
 
@@ -93,6 +113,25 @@ export function monthsFor(periods) {
   return out
 }
 
+/** Карточки-отношения (ratio: [числитель, знаменатель] — подписи карточек раздела) — по периодам. */
+function withRatios(cards) {
+  const by = new Map(cards.map((c) => [c.label, c]))
+  return cards.map((c) => {
+    if (!c.ratio) return c
+    const [a, b] = c.ratio.map((l) => by.get(l))
+    // Нет расхода — нет цены (не 0 ₸): заявки без рекламы (органика профиля) цену не удешевляют.
+    const div = (x, y) => (!x || !y ? null : x / y)
+    const values = a.values.map((v, i) => div(v, b.values[i]))
+    const out = { ...c, values, trend: trendOf(values) }
+    if (a.pending || b.pending) {
+      out.pending = values.map((_, i) => !!(a.pending?.[i] || b.pending?.[i]))
+      out.raw = values.map((_, i) => div((a.raw ?? a.values)[i], (b.raw ?? b.values)[i]))
+      out.left = values.map((_, i) => Math.max(a.left?.[i] ?? 0, b.left?.[i] ?? 0))
+    }
+    return out
+  })
+}
+
 /** Сумма строки по дням периода; дней нет в данных — null. */
 function rowSum(byDayOf, part, p) {
   let sum = 0
@@ -126,7 +165,7 @@ export function linkOf(a, b) {
   const both = a.values.map((v, i) => v != null && b.values[i] != null)
   const sa = a.values.reduce((s, v, i) => s + (both[i] ? v : 0), 0)
   const sb = b.values.reduce((s, v, i) => s + (both[i] ? v : 0), 0)
-  if (!sa || b.noLink) return null
+  if (!sa || b.noLink || a.ratio) return null
   const ka = a.kind ?? 'count'
   const kb = b.kind ?? 'count'
   if (ka === 'count' && kb === 'count') return { kind: 'pct', value: sb / sa, hint: 'конверсия' }
@@ -139,21 +178,22 @@ export function linkOf(a, b) {
  * Карточки разделов: [{ key, title, cards: [{ label, kind, values[], trend, link }] }].
  * months — ответ dds-sheet kind=analytics (months[].rows[] с byDay).
  */
-export function buildStats(months, periods) {
+export function buildStats(months, periods, sections = SECTIONS) {
   const idx = new Map()
-  for (const m of months) for (const r of m.rows) if (!r.parent) {
-    const k = `${r.section}|${r.match}`
+  for (const m of months) for (const r of m.rows) {
+    const k = `${r.section}|${r.parent ?? ''}|${r.match}`
     idx.set(k, { ...(idx.get(k) ?? {}), ...r.byDay })
   }
-  const byDayOf = ([s, m]) => idx.get(`${s}|${m}`)
-  return SECTIONS.map((sec) => {
-    const cards = sec.cards.map((c) => {
+  // Часть — [раздел, строка] или [раздел, подстрока, строка-родитель].
+  const byDayOf = ([s, m, parent]) => idx.get(`${s}|${parent ?? ''}|${m}`)
+  return sections.map((sec) => {
+    const cards = withRatios(sec.cards.map((c) => {
       const values = periods.map((p) => {
-        const xs = c.parts.map((part) => rowSum(byDayOf, part, p))
+        const xs = (c.parts ?? []).map((part) => rowSum(byDayOf, part, p))
         return xs.every((x) => x == null) ? null : xs.reduce((a, x) => a + (x ?? 0), 0)
       })
       return { ...c, kind: c.kind ?? 'count', values, trend: trendOf(values) }
-    })
+    }))
     for (let i = 1; i < cards.length; i++) cards[i].link = linkOf(cards[i - 1], cards[i])
     return { key: sec.key, title: sec.title, cards }
   })
@@ -165,8 +205,8 @@ export function buildStats(months, periods) {
  * ([{ month, days, deals }]). Период дозревает, пока окно его последней заявки не закончилось
  * (конец периода + окно ≥ сегодня): точка без значения в тренде и конверсиях, left — сколько дней ждать.
  */
-export function buildCohortStats(months, cohorts, periods, { window = 14, today }) {
-  const event = buildStats(months, periods)
+export function buildCohortStats(months, cohorts, periods, { window = 14, today, sections = SECTIONS }) {
+  const event = buildStats(months, periods, sections)
   const known = new Set(cohorts.flatMap((c) => c.days))
   const byDay = new Map()
   for (const c of cohorts) for (const r of c.deals) {
@@ -182,23 +222,23 @@ export function buildCohortStats(months, cohorts, periods, { window = 14, today 
     for (let d = p.from; d <= p.to; d = addDays(d, 1)) {
       if (!known.has(d)) continue
       seen = true
-      for (const r of byDay.get(d) ?? []) for (const [seg, step, money] of co) {
-        if (r.seg !== seg || (step && (r[step] == null || r[step] > window))) continue
+      for (const r of byDay.get(d) ?? []) for (const [seg, step, money, via] of co) {
+        if (r.seg !== seg || (via && r.via !== via) || (step && (r[step] == null || r[step] > window))) continue
         v += money ? r.revenue : 1
       }
     }
     return seen ? v : null
   }
-  return SECTIONS.map((sec, si) => {
-    const cards = sec.cards.map((c, ci) => {
-      if (!c.co) return { ...event[si].cards[ci], link: null }
+  return sections.map((sec, si) => {
+    const cards = withRatios(sec.cards.map((c, ci) => {
+      if (!c.co || c.ratio) return { ...event[si].cards[ci], link: null }
       const all = periods.map((p) => sumOf(c.co, p))
       // Сами заявки окна не ждут — дозревают только шаги после заявки.
       const waits = c.co.some(([, step]) => step)
       const pending = periods.map((_, i) => waits && !ripe[i] && all[i] != null)
       const values = all.map((v, i) => (pending[i] ? null : v))
       return { ...c, kind: c.kind ?? 'count', values, raw: all, pending, left: waits ? left : periods.map(() => 0), trend: trendOf(values) }
-    })
+    }))
     for (let i = 1; i < cards.length; i++) cards[i].link = linkOf(cards[i - 1], cards[i])
     return { key: sec.key, title: sec.title, cards }
   })

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
-import { statPeriods, monthsFor, buildStats, buildCohortStats } from '../../lib/analytics/stats'
+import { statPeriods, monthsFor, buildStats, buildCohortStats, SECTIONS } from '../../lib/analytics/stats'
 import { useWeekStart } from '../../lib/v2/useWeekStart'
 import './Stats.css'
 
@@ -55,7 +55,7 @@ function short(kind, v) {
 
 /** Единица карточки — по наибольшему значению: подписи точек без «млн»/«тыс» (не налезают). */
 function unitOf(card) {
-  const max = Math.max(0, ...card.values.filter((v) => v != null).map(Math.abs))
+  const max = Math.max(0, ...(card.raw ?? card.values).filter((v) => v != null).map(Math.abs))
   const money = card.kind === 'money'
   if (max >= 1e6) return { div: 1e6, digits: 1, label: money ? 'млн ₸' : 'млн' }
   if (max >= 1e4) return { div: 1e3, digits: 0, label: money ? 'тыс ₸' : 'тыс' }
@@ -169,7 +169,7 @@ function Chart({ card, periods, hover, onHover, grain }) {
         <b>{full(card.kind, hv)}</b>
         {pend[h] && <span className="stat__ripe">дозревает: ещё {card.left[h]} {plural(card.left[h], ['день', 'дня', 'дней'])}</span>}
         {delta != null && (
-          <span className={card.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 ? 'is-up' : 'is-down'}>
+          <span className={card.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 !== !!card.inverse ? 'is-up' : 'is-down'}>
             {delta > 0 ? '+' : ''}
             {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
           </span>
@@ -181,14 +181,23 @@ function Chart({ card, periods, hover, onHover, grain }) {
 }
 
 export default function StatsView() {
+  return <StatsBoard />
+}
+
+/**
+ * Графики по неделям и месяцам. sections — разделы карточек (stats.js); cohortOnly — только «по неделе
+ * заявки» (Маркетинг: квалы по конвертерам есть лишь там); prefix — ключи памяти вида.
+ */
+export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = 'com.stats', intro }) {
   const weekStart = useWeekStart()
-  const [grain, setGrainState] = useState(() => read('com.stats.grain', 'week'))
-  const setGrain = (g) => (setGrainState(g), write('com.stats.grain', g))
+  const [grain, setGrainState] = useState(() => read(`${prefix}.grain`, 'week'))
+  const setGrain = (g) => (setGrainState(g), write(`${prefix}.grain`, g))
   // event — шаг в неделе, когда случился; cohort — в неделе заявки, если случился в окне.
-  const [mode, setModeState] = useState(() => read('com.stats.mode', 'event'))
-  const setMode = (v) => (setModeState(v), write('com.stats.mode', v))
-  const [win, setWinState] = useState(() => Number(read('com.stats.window', DEFAULT_WINDOW)) || DEFAULT_WINDOW)
-  const setWin = (v) => (setWinState(v), write('com.stats.window', String(v)))
+  const [modeState, setModeState] = useState(() => read(`${prefix}.mode`, 'event'))
+  const mode = cohortOnly ? 'cohort' : modeState
+  const setMode = (v) => (setModeState(v), write(`${prefix}.mode`, v))
+  const [win, setWinState] = useState(() => Number(read(`${prefix}.window`, DEFAULT_WINDOW)) || DEFAULT_WINDOW)
+  const setWin = (v) => (setWinState(v), write(`${prefix}.window`, String(v)))
   const periods = useMemo(() => statPeriods(grain, today(), { weekStart }), [grain, weekStart])
   const need = useMemo(() => monthsFor(periods), [periods])
   const [months, setMonths] = useState(null)
@@ -212,9 +221,9 @@ export default function StatsView() {
 
   const stats = useMemo(() => {
     if (!months) return null
-    if (mode !== 'cohort') return buildStats(months, periods)
-    return cohorts ? buildCohortStats(months, cohorts, periods, { window: win, today: today() }) : null
-  }, [months, cohorts, periods, mode, win])
+    if (mode !== 'cohort') return buildStats(months, periods, sections)
+    return cohorts ? buildCohortStats(months, cohorts, periods, { window: win, today: today(), sections }) : null
+  }, [months, cohorts, periods, mode, win, sections])
   const cohort = mode === 'cohort'
   const range = periods.length ? `${periods[0].label.split('–')[0]} — ${periods[periods.length - 1].label.split('–').pop()}` : ''
   const lastDay = (weekStart + 6) % 7
@@ -230,6 +239,7 @@ export default function StatsView() {
             По месяцам
           </button>
         </div>
+        {!cohortOnly && (
         <div className="rep__tabs">
           <button className={!cohort ? 'is-active' : ''} onClick={() => setMode('event')} title="Каждый шаг — в неделе, когда он случился">
             По дате события
@@ -238,6 +248,7 @@ export default function StatsView() {
             По неделе заявки
           </button>
         </div>
+        )}
         {cohort && (
           <div className="rep__tabs" aria-label="Окно атрибуции">
             {WINDOWS.map((w) => (
@@ -254,6 +265,7 @@ export default function StatsView() {
         </span>
       </div>
       <p className="stat__src">
+        {intro && <>{intro} </>}
         {cohort
           ? `По неделе заявки: диалог, квал, примерки и продажа засчитываются неделе заявки, если случились в первые ${win} ${plural(win, ['день', 'дня', 'дней'])} после неё. Свежие недели ещё дозревают — полые точки и пунктир, в тренд и конверсии они не входят. Заявки — те же, что в «Аналитике дохода».`
           : 'Источник — «Аналитика дохода»: те же числа, что в таблице. В карточке «из …» — конверсия (или цена шага, средний чек) из прошлого шага за весь показанный срок.'}{' '}
@@ -271,8 +283,8 @@ export default function StatsView() {
                   <header>
                     <h4>{c.label}</h4>
                     {c.trend.dir && (
-                      <span className={`stat__badge is-${c.neutral ? 'flat' : c.trend.dir}`} title="Наклон линии тренда за показанный срок; меньше 2% — ровно">
-                        {TREND[c.trend.dir]}
+                      <span className={`stat__badge is-${c.neutral ? 'flat' : c.inverse ? { up: 'down', down: 'up' }[c.trend.dir] ?? 'flat' : c.trend.dir}`} title="Наклон линии тренда за показанный срок; меньше 2% — ровно">
+                        {c.inverse ? { up: '↑ дороже', down: '↓ дешевле', flat: '→ ровно' }[c.trend.dir] : TREND[c.trend.dir]}
                       </span>
                     )}
                   </header>
@@ -290,7 +302,7 @@ export default function StatsView() {
           </div>
         </section>
       ))}
-      {stats && <p className="stat__src">Пока без графиков: производство и другие ручные строки листа — появятся, когда переедут в хаб.</p>}
+      {stats && !cohortOnly && <p className="stat__src">Пока без графиков: производство и другие ручные строки листа — появятся, когда переедут в хаб.</p>}
     </div>
   )
 }

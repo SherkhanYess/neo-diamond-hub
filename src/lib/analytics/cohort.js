@@ -12,7 +12,8 @@ const lag = (from, to) => (to ? Math.round(Math.max(0, (Date.parse(to) - Date.pa
  * @param deals [{ id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id }] — созданные в месяце
  * @param events [{ deal_id, stage_id, entered_at }] — этапы этих сделок за всё время; stages { qual, set, held }
  * @param dialogs [{ lead_id, dialog_at, first_in, first_out, n_in }]
- * @returns [{ seg: 'new'|'old', day, dialog, out, qual, set, held, sale — дни от заявки или null, revenue }]
+ * @returns [{ seg: 'new'|'old', via — конвертер Instagram (wa | profile | site | null), day, dialog, out, qual, set, held,
+ *   sale — дни от заявки или null, revenue }]
  */
 export function cohortDeals({ deals, events, stages, dialogs, groups }) {
   const { isLead, dialogOf } = leadRules(dialogs, groups)
@@ -25,6 +26,8 @@ export function cohortDeals({ deals, events, stages, dialogs, groups }) {
     if (!f[k] || e.entered_at < f[k]) f[k] = e.entered_at
     first.set(e.deal_id, f)
   }
+  // Конвертеры Instagram — те же группы, что строки бюджета листа («Таргет вотсап / на профиль / сайт»).
+  const viaOf = (d) => (d.demand_source_id !== groups.instagram ? null : ['wa', 'profile', 'site'].find((k) => groups[k].includes(d.converter_id)) ?? null)
   const out = []
   for (const d of deals) {
     if (d.is_ignored) continue
@@ -37,6 +40,7 @@ export function cohortDeals({ deals, events, stages, dialogs, groups }) {
     const wroteFirst = seg === 'old' && g?.first_out && (!g.first_in || g.first_out <= g.first_in)
     out.push({
       seg,
+      via: viaOf(d),
       day: day(c),
       dialog: lag(c, g?.dialog_at),
       out: wroteFirst ? lag(c, g.first_out) : null,

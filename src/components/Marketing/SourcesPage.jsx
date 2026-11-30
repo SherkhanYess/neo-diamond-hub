@@ -10,6 +10,8 @@ import { loadAdEntities } from "../../lib/v2/loaders";
 import { fmtValue } from "../v2/PlanFactTree";
 import EmptyState from "../common/EmptyState";
 import ConvertersView from "./ConvertersView";
+import { StatsBoard } from "../Commerce/StatsView";
+import { CONVERTER_SECTIONS } from "../../lib/analytics/stats";
 import "../v2/v2.css";
 import "./Marketing.css";
 
@@ -136,6 +138,7 @@ export default function SourcesPage() {
       {[
         ["sources", "Источники"],
         ["converters", "Конвертеры"],
+        ["weeks", "По неделям"],
       ].map(([k, l]) => (
         <button
           key={k}
@@ -147,6 +150,22 @@ export default function SourcesPage() {
       ))}
     </div>
   );
+
+  // «По неделям» (владелец 01.12.2026): расход, заявки, квалы и цена квала конвертеров Instagram по
+  // неделе заявки — видно, куда перенесли бюджет и стал ли квал дешевле. Neo Diamond, все города.
+  if (view === "weeks") {
+    return (
+      <div>
+        {tabs}
+        <StatsBoard
+          sections={CONVERTER_SECTIONS}
+          cohortOnly
+          prefix="mkt.stats"
+          intro="Реклама Instagram по конвертерам, Neo Diamond, все города. Цена квала — расход недели / квал-лиды из её заявок."
+        />
+      </div>
+    );
+  }
 
   if (view === "converters") {
     return (

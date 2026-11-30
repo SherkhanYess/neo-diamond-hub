@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { cohortDeals } from './cohort.js'
 import { dialogOf } from './daily.js'
-import { buildCohortStats } from './stats.js'
+import { buildCohortStats, CONVERTER_SECTIONS } from './stats.js'
 
-const groups = { instagram: 'ig', gis: 'gis', none: 'none', site: [], wa: [], profile: [] }
+const groups = { instagram: 'ig', gis: 'gis', none: 'none', site: [], wa: ['cw'], profile: ['cp'] }
 const stages = { qual: 'q', set: 's', held: 'h' }
 // Алматы = UTC+5: 2026-11-02T00:00+05 = 2026-11-01T19:00Z.
 const deals = [
-  { id: 1, crm_id: 11, is_unique: true, demand_source_id: 'ig', created_at: '2026-11-02T05:00:00Z', sale_at: '2026-11-12T05:00:00Z', revenue: 500 },
+  { id: 1, crm_id: 11, is_unique: true, demand_source_id: 'ig', converter_id: 'cw', created_at: '2026-11-02T05:00:00Z', sale_at: '2026-11-12T05:00:00Z', revenue: 500 },
   { id: 2, crm_id: 22, is_unique: true, demand_source_id: 'ig', created_at: '2026-11-03T05:00:00Z', sale_at: '2026-11-30T05:00:00Z', revenue: 900 },
   { id: 3, crm_id: 33, is_unique: false, demand_source_id: 'ig', created_at: '2026-11-03T05:00:00Z' }, // не первое обращение
   { id: 4, crm_id: 44, is_ignored: true, demand_source_id: 'ig', created_at: '2026-11-03T05:00:00Z' }, // двойник
@@ -58,5 +58,26 @@ describe('buildCohortStats', () => {
   it('конверсия — только по дозревшим периодам', () => {
     const s = buildCohortStats([], cohorts, periods, { window: 14, today: '2026-12-01' })
     expect(card(s, 'new', 'Состоявшиеся диалоги').link.value).toBe(0.5) // 1 из 2 заявок первой недели
+  })
+})
+
+describe('конвертеры по неделям', () => {
+  const rows = cohortDeals({ deals, events, stages, dialogs, groups })
+  it('конвертер Instagram у заявки', () => {
+    expect(rows.map((r) => r.via)).toEqual(['wa', null, null])
+  })
+  it('расход — подстрока бюджета, цена квала — расход / квалы', () => {
+    const cohorts = [{ month: '2026-11', days: Array.from({ length: 30 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`), deals: rows }]
+    const byDay = Object.fromEntries(cohorts[0].days.map((d) => [d, 1000]))
+    const months = [{ month: '2026-11', rows: [{ section: 'новые клиенты', parent: 'кол-во бюджета', match: 'Таргет вотсап', byDay }] }]
+    const periods = [{ from: '2026-11-02', to: '2026-11-08' }, { from: '2026-11-23', to: '2026-11-29' }]
+    const s = buildCohortStats(months, cohorts, periods, { window: 14, today: '2026-12-01', sections: CONVERTER_SECTIONS })
+    const wa = s.find((x) => x.key === 'wa').cards
+    const card = (l) => wa.find((c) => c.label === l)
+    expect(card('Расход').values).toEqual([7000, 7000])
+    expect(card('Заявки').values).toEqual([1, 0])
+    expect(card('Квал-лиды').values[0]).toBe(1)
+    expect(card('Цена квала').values).toEqual([7000, null]) // вторая неделя дозревает
+    expect(card('Цена квала').pending).toEqual([false, true])
   })
 })
