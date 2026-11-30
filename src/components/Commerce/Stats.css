@@ -61,8 +61,8 @@
 .stat__axis.is-hover { fill: var(--ink-800); font-weight: 700; }
 .stat__tip {
   position: absolute;
-  top: -4px;
-  transform: translate(-50%, -100%);
+  top: 4px;
+  transform: translateX(10px); /* сбоку от линии, внутри графика — не закрывает название карточки */
   background: var(--paper-000);
   border: 1px solid var(--ink-200);
   border-radius: 12px;
@@ -77,8 +77,7 @@
   gap: 1px;
   z-index: 2;
 }
-.stat__tip.is-left { transform: translate(-12%, -100%); }
-.stat__tip.is-right { transform: translate(-88%, -100%); }
+.stat__tip.is-right { transform: translateX(calc(-100% - 10px)); }
 .stat__tip b { font-family: var(--font-mono); font-weight: 500; font-size: 14px; color: var(--ink-800); }
 .stat__tip .is-up { color: #1e6440; }
 .stat__tip .is-down { color: #b3261e; }

@@ -140,7 +140,7 @@ function Chart({ card, periods, hover, onHover, grain }) {
       <rect className="stat__hit" x="0" y="0" width={W} height={H} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && onHover(null)} />
     </svg>
     {h != null && (
-      <div className={`stat__tip ${tipX < 25 ? 'is-left' : tipX > 75 ? 'is-right' : ''}`} style={{ left: `${tipX}%` }}>
+      <div className={`stat__tip ${tipX > 55 ? 'is-right' : ''}`} style={{ left: `${tipX}%` }}>
         <span>{periods[h].label}</span>
         <b>{full(card.kind, hv)}</b>
         {delta != null && (
