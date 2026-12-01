@@ -67,8 +67,8 @@ export const CONVERTER_SECTIONS = CONVERTERS.map(([via, title, budget]) => ({
     { label: 'Квал-лиды', co: [['new', 'qual', null, via]] },
     { label: 'Продажи', co: [['new', 'sale', null, via]] },
     { label: 'Сумма продаж', kind: 'money', co: [['new', 'sale', 'revenue', via]] },
-    // Сколько продаж принёс 1 ₸ рекламы — понятная команде окупаемость (владелец 01.12: «простыми словами»).
-    { label: 'Продаж на 1 ₸ рекламы', kind: 'mult', ratio: ['Сумма продаж', 'Расход'], noLink: true },
+    // ROAS = выручка / расход, в процентах (владелец 01.12; порог окупаемости — 220%).
+    { label: 'ROAS', kind: 'roas', ratio: ['Сумма продаж', 'Расход'], noLink: true },
     { label: 'Цена квала', kind: 'money', ratio: ['Расход', 'Квал-лиды'], inverse: true, noLink: true },
   ],
 }))
