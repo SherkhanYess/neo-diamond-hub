@@ -56,6 +56,7 @@ function short(kind, v) {
 /** Единица карточки — по наибольшему значению: подписи точек без «млн»/«тыс» (не налезают). */
 function unitOf(card) {
   const max = Math.max(0, ...(card.raw ?? card.values).filter((v) => v != null).map(Math.abs))
+  if (card.kind === 'mult') return { div: 1, digits: 1, label: '₸ продаж на 1 ₸' }
   const money = card.kind === 'money'
   if (max >= 1e6) return { div: 1e6, digits: 1, label: money ? 'млн ₸' : 'млн' }
   if (max >= 1e4) return { div: 1e3, digits: 0, label: money ? 'тыс ₸' : 'тыс' }
@@ -69,7 +70,12 @@ const plural = (n, [one, few, many]) => {
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few
   return many
 }
-const full = (kind, v) => (v == null ? 'нет данных' : `${Math.round(v).toLocaleString('ru-RU')}${kind === 'money' ? ' ₸' : ''}`)
+const full = (kind, v) =>
+  v == null
+    ? 'нет данных'
+    : kind === 'mult'
+      ? `${v.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ₸ продаж на 1 ₸`
+      : `${Math.round(v).toLocaleString('ru-RU')}${kind === 'money' ? ' ₸' : ''}`
 
 function linkText(l) {
   if (!l) return null

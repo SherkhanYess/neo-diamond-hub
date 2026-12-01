@@ -66,6 +66,9 @@ export const CONVERTER_SECTIONS = CONVERTERS.map(([via, title, budget]) => ({
     { label: 'Заявки', co: [['new', null, null, via]] },
     { label: 'Квал-лиды', co: [['new', 'qual', null, via]] },
     { label: 'Продажи', co: [['new', 'sale', null, via]] },
+    { label: 'Сумма продаж', kind: 'money', co: [['new', 'sale', 'revenue', via]] },
+    // Сколько продаж принёс 1 ₸ рекламы — понятная команде окупаемость (владелец 01.12: «простыми словами»).
+    { label: 'Продаж на 1 ₸ рекламы', kind: 'mult', ratio: ['Сумма продаж', 'Расход'], noLink: true },
     { label: 'Цена квала', kind: 'money', ratio: ['Расход', 'Квал-лиды'], inverse: true, noLink: true },
   ],
 }))
@@ -119,8 +122,8 @@ function withRatios(cards) {
   return cards.map((c) => {
     if (!c.ratio) return c
     const [a, b] = c.ratio.map((l) => by.get(l))
-    // Нет расхода — нет цены (не 0 ₸): заявки без рекламы (органика профиля) цену не удешевляют.
-    const div = (x, y) => (!x || !y ? null : x / y)
+    // Нет расхода — нет точки; у цены (inverse) и ноль в числителе — нет точки: органика цену не удешевляет.
+    const div = (x, y) => (x == null || !y || (c.inverse && !x) ? null : x / y)
     const values = a.values.map((v, i) => div(v, b.values[i]))
     const out = { ...c, values, trend: trendOf(values) }
     if (a.pending || b.pending) {
