@@ -1,0 +1,31 @@
+/* Планирование → «Рекламный бюджет». */
+.ab__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.ab__title { font-size: 18px; font-weight: 400; margin: 0 0 4px; }
+.ab__actions { display: flex; gap: var(--space-1); }
+.ab__muted { color: var(--ink-400); font-size: 13px; margin: 0; max-width: 680px; }
+.ab__err, .ab__bad { color: #b3261e; }
+.ab__empty { color: var(--ink-400); padding: var(--space-4); border: 1.5px dashed var(--paper-300); border-radius: var(--radius-card); text-align: center; }
+.ab__scroll { overflow-x: auto; }
+.ab__table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--paper-000); border: 1.5px solid var(--paper-300); border-radius: 18px; overflow: hidden; }
+.ab__table th { text-align: left; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-400); font-weight: 600; padding: 10px 12px; border-bottom: 1.5px solid var(--ink-200); }
+.ab__table td { padding: 10px 12px; border-bottom: 1px solid var(--ink-100); vertical-align: top; }
+.ab__table .n { text-align: right; white-space: nowrap; font-family: var(--font-mono); }
+.ab__table th.n { font-family: inherit; }
+.ab__table tfoot td { font-weight: 600; border-top: 1.5px solid var(--ink-800); border-bottom: none; }
+.ab__money { color: var(--champagne-700); font-family: var(--font-mono); }
+.ab__sub { font-family: var(--font-body, inherit); font-size: 12px; color: var(--ink-400); margin-top: 2px; white-space: normal; }
+.ab__cond { font-size: 13px; color: var(--ink-600); min-width: 220px; }
+.ab__cond > div + div { margin-top: 4px; }
+.ab__split { display: flex; flex-direction: column; gap: 2px; color: var(--ink-400); }
+.ab__edit { padding: 4px 12px; font-size: 13px; }
+.ab__badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 8px; border-radius: 50px; margin-left: 4px; font-family: var(--font-body, inherit); }
+.ab__badge.is-ok { color: #1e6440; background: #e6f2ea; }
+.ab__badge.is-warn { color: #8a5a00; background: #fbf1dc; }
+.ab__badge.is-bad { color: #b3261e; background: #fbe7e5; }
+.ab__badge.is-muted { color: var(--ink-400); background: var(--paper-100); }
+.ab__modal { max-width: 640px; max-height: 90vh; overflow-y: auto; }
+.ab__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-2); }
+.ab__splitedit { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-1); }
+.ab__splitedit label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-800); }
+.ab__del { margin-right: auto; color: #b3261e; }
+@media (max-width: 680px) { .ab__grid { grid-template-columns: 1fr; } }

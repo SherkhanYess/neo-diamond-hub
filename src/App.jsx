@@ -54,7 +54,7 @@ export default function App() {
               <Route
                 path="/planning"
                 element={
-                  <ProtectedRoute requireCap={['edit_plan', 'approve_plan', 'sales_all']}>
+                  <ProtectedRoute requireCap={['view_reports', 'edit_plan', 'approve_plan', 'sales_all']}>
                     <PlanningHub />
                   </ProtectedRoute>
                 }

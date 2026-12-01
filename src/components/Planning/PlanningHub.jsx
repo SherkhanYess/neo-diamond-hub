@@ -5,13 +5,16 @@ import { currentMonth } from '../../lib/month'
 import PlanningPage from './PlanningPage'
 import MarketingPlan from './MarketingPlan'
 import SalesPlan from './SalesPlan'
+import AdBudget from './AdBudget'
 import './PlanningPage.css'
 
-// Планирование сверху вниз: Коммерция → Маркетинг → Отдел продаж.
+// Планирование (перестройка 01.12.2026): «Рекламный бюджет» — первый блок нового плана месяца;
+// старые уровни остаются, пока их не заменят цель, воронка и план отдела продаж.
 export default function PlanningHub() {
   const { caps } = useSession()
   const [month, setMonth] = useState(currentMonth())
   const levels = [
+    can(caps, ['view_reports', 'edit_plan', 'approve_plan', 'settings']) && { key: 'budget', label: 'Рекламный бюджет', hint: 'направление × город: бюджет, граница ROAS, условия — и факт' },
     can(caps, ['edit_plan', 'approve_plan']) && { key: 'commerce', label: '1 · Коммерция', hint: 'выручка бренда → задачи → источники, бюджет' },
     can(caps, ['edit_plan', 'approve_plan']) && { key: 'marketing', label: '2 · Маркетинг', hint: 'план источника → конвертеры: бюджет, лиды, квалы' },
     can(caps, ['edit_plan', 'approve_plan', 'sales_all']) && { key: 'sales', label: '3 · Отдел продаж', hint: 'план отдела → подотделы → личные планы' },
@@ -35,6 +38,7 @@ export default function PlanningHub() {
         </label>
       </div>
       {current && <p className="plan__levelhint plan__levelhint--top">{current.hint}</p>}
+      {current?.key === 'budget' && <AdBudget key={month} month={month} />}
       {current?.key === 'commerce' && <PlanningPage month={month} setMonth={setMonth} />}
       {current?.key === 'marketing' && <MarketingPlan key={month} month={month} />}
       {current?.key === 'sales' && <SalesPlan key={month} month={month} />}

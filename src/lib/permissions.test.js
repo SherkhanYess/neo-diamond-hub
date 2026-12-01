@@ -25,7 +25,7 @@ describe('visibleMenuItems', () => {
     expect(keys).toContain('sales')
     expect(keys).toContain('commerce')
     expect(keys).toContain('reference')
-    expect(keys).not.toContain('planning')
+    expect(keys).toContain('planning') // рекламный бюджет видят все с отчётами
     expect(keys).toContain('tasks') // «Задачи» видят все вошедшие
   })
   it('shows planning for a plan editor', () => {
