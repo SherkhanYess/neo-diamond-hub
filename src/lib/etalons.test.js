@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { permalinkKey, taskOfText, creativesOf, suggest, lastTwoWeeks } from './etalons.js'
+import { permalinkKey, taskOfText, creativesOf, suggest, lastTwoWeeks, combine, isEtalonCreative } from './etalons.js'
 
 const tasks = [
   { id: 'tp', name: 'Сделать предложение руки и сердца' },
@@ -91,6 +91,14 @@ describe('подсказки', () => {
     expect(warnings.some((w) => w.kind === 'burnout')).toBe(true)
     const ok = suggest({ creatives, converters: [WA, PR], etalons: [etalon], window, weekly: () => [{ cpl: 7000 }, { cpl: 6000 }] })
     expect(ok.warnings.some((w) => w.kind === 'burnout')).toBe(false)
+  })
+  it('эталон-идея: несколько публикаций складываются, и сами не кандидаты', () => {
+    const idea = { ...etalon, permalinks: ['https://www.instagram.com/p/ETAL/', 'https://www.instagram.com/reel/CAND/'] }
+    const { candidates, etalonNow } = suggest({ creatives, converters: [WA, PR], etalons: [idea], window })
+    expect(candidates.some((x) => x.creative.key === 'reel/CAND')).toBe(false)
+    expect(etalonNow.get('e1')).toMatchObject({ spend: 490000, leads: 80, quals: 12, publications: 2 })
+    expect(isEtalonCreative(idea, creatives.get('reel/CAND'))).toBe(true)
+    expect(combine([])).toBe(null)
   })
   it('недели креатива', () => {
     const c = creatives.get('p/ETAL')

@@ -5,7 +5,7 @@ import { useV2Data } from '../../lib/v2/useV2Data'
 import { loadAdEntities } from '../../lib/v2/loaders'
 import { BOTH } from '../../lib/v2/city'
 import { listEtalons, promoteEtalon } from '../../lib/api/etalons'
-import { creativesOf, suggest, lastTwoWeeks, permalinkKey, isProfileConverter } from '../../lib/etalons'
+import { creativesOf, suggest, lastTwoWeeks, permalinkKey, isProfileConverter, combine, isEtalonCreative, etalonKeys } from '../../lib/etalons'
 import './Etalons.css'
 
 // Маркетинг → «Эталоны» (владелец 02.12.2026): реестр эталонов креативов по связкам и подсказки
@@ -53,7 +53,7 @@ export default function EtalonsView() {
   const result = useMemo(() => {
     if (!creatives) return null
     const weekly = (et) => {
-      const c = [...creatives.values()].find((x) => (et.permalink && permalinkKey(et.permalink) === x.key) || (et.ad_external_ids ?? []).some((id) => x.ads.includes(id)))
+      const c = combine([...creatives.values()].filter((x) => isEtalonCreative(et, x)))
       return c ? lastTwoWeeks(c, { stats: d.adStats, deals: d.deals, window: win }) : null
     }
     return suggest({ creatives, converters, etalons: active, window: win, weekly })
@@ -69,7 +69,12 @@ export default function EtalonsView() {
     const c = converters.find((x) => x.id === convId)
     return isProfileConverter(c) ? convName(convId) : `${convName(convId)} · ${short(taskName(taskId))}`
   }
-  const entityOf = (permalink) => (entities ?? []).find((e) => e.level === 'ad' && permalink && permalinkKey(e.permalink) === permalinkKey(permalink))
+  // Превью эталона — первая публикация идеи, у которой есть картинка.
+  const entityOf = (et) => {
+    const keys = etalonKeys(et)
+    const ads = (entities ?? []).filter((e) => e.level === 'ad' && keys.has(permalinkKey(e.permalink)))
+    return ads.find((e) => e.thumbnail_url) ?? ads[0] ?? null
+  }
 
   // Связки на экране: WhatsApp × задачи и профиль — даже без эталона; плюс все, где эталон есть.
   // Связки Instagram: «Реклама → WhatsApp» и «Профиль» источника Instagram (не TikTok и не «Без источника»).
@@ -139,7 +144,7 @@ export default function EtalonsView() {
           {slots.map(({ convId, taskId }) => {
             const et = active.find((e) => e.converter_id === convId && (e.client_task_id ?? null) === (taskId ?? null))
             const old = (etalons ?? []).filter((e) => e.status === 'replaced' && e.converter_id === convId && (e.client_task_id ?? null) === (taskId ?? null))
-            const ent = et ? entityOf(et.permalink) : null
+            const ent = et ? entityOf(et) : null
             const now = et ? result?.etalonNow.get(et.id) : null
             const key = `${convId}|${taskId ?? ''}`
             return (
@@ -170,6 +175,7 @@ export default function EtalonsView() {
                             </span>
                           )}
                         </div>
+                        {(et.permalinks ?? []).length > 1 && <p className="et__muted">идея · {et.permalinks.length} публикаций</p>}
                         {et.period_from && (
                           <p className="et__muted">
                             посчитано за {dmy(et.period_from)} – {dmy(et.period_to)}
@@ -340,7 +346,7 @@ function ManualEtalon({ brandId, converters, tasks, onClose, onSaved }) {
           brand_id: brandId,
           converter_id: f.converter_id,
           client_task_id: isProf ? null : f.client_task_id || null,
-          permalink: f.permalink.trim() || null,
+          permalinks: f.permalink.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean),
           ad_external_ids: [],
           title: f.title.trim(),
           cpl: num(f.cpl),
@@ -388,8 +394,8 @@ function ManualEtalon({ brandId, converters, tasks, onClose, onSaved }) {
             </div>
           )}
           <div className="field">
-            <label>Ссылка на публикацию</label>
-            <input className="input" value={f.permalink} placeholder="https://www.instagram.com/p/…" onChange={(e) => set('permalink', e.target.value)} />
+            <label>Публикации идеи (по одной ссылке в строке)</label>
+            <textarea className="input et__text" rows={2} value={f.permalink} placeholder="https://www.instagram.com/p/…" onChange={(e) => set('permalink', e.target.value)} />
           </div>
           <div className="field">
             <label>Название</label>

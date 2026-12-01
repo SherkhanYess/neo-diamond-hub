@@ -129,6 +129,28 @@ export const plural = (n, [one, few, many]) => {
 const nWord = (n, forms) => `${n} ${plural(n, forms)}`
 const LEADS = ['заявка', 'заявки', 'заявок']
 const QUALS = ['квал', 'квала', 'квалов']
+/** Публикации эталона: permalinks (идея), иначе главная публикация. */
+export const etalonKeys = (et) => new Set([...(et.permalinks ?? []), et.permalink].map(permalinkKey).filter(Boolean))
+export const isEtalonCreative = (et, c) =>
+  etalonKeys(et).has(c.key) || (et.ad_external_ids ?? []).some((id) => c.ads.includes(String(id)))
+
+/** Несколько креативов (публикаций одной идеи) → один: суммы и цены заново. */
+export function combine(cs) {
+  if (!cs.length) return null
+  if (cs.length === 1) return cs[0]
+  const sum = (k) => cs.reduce((a, c) => a + (c[k] || 0), 0)
+  const out = {
+    ...cs[0], key: cs.map((c) => c.key).join('+'), ads: cs.flatMap((c) => c.ads), entityIds: cs.flatMap((c) => c.entityIds ?? []),
+    spend: sum('spend'), profile_visits: sum('profile_visits'), leads: sum('leads'), quals: sum('quals'), set: sum('set'),
+    held: sum('held'), sales: sum('sales'), revenue: sum('revenue'), days: Math.max(...cs.map((c) => c.days || 0)), publications: cs.length,
+  }
+  out.cpl = div(out.spend, out.leads)
+  out.cpq = div(out.spend, out.quals)
+  out.cpv = div(out.spend, out.profile_visits)
+  out.cr = div(out.quals, out.leads)
+  return out
+}
+
 const fmtMoney = (v) => `${Math.round(v).toLocaleString('ru-RU')} ₸`
 const fmtPct = (v) => `${Math.round(v * 100)}%`
 const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '')
@@ -142,10 +164,11 @@ const signed = (r) => `${r > 0 ? '+' : '−'}${Math.abs(Math.round(r * 100))}%`
 export function suggest({ creatives, converters, etalons, window, weekly = null }) {
   const conv = new Map(converters.map((c) => [c.id, c]))
   const list = [...creatives.values()]
-  const sameLink = (et, c) => (et.permalink && permalinkKey(et.permalink) === c.key) || (et.ad_external_ids ?? []).some((id) => c.ads.includes(String(id)))
+  const sameLink = (et, c) => isEtalonCreative(et, c)
+  // Эталон = идея: все его публикации в окне складываются в один креатив.
   const etalonNow = new Map()
   for (const et of etalons) {
-    const c = list.find((x) => sameLink(et, x))
+    const c = combine(list.filter((x) => sameLink(et, x)))
     if (c) etalonNow.set(et.id, c)
   }
   const etalonOf = (c) =>
