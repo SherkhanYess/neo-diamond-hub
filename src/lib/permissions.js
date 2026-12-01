@@ -42,7 +42,8 @@ export const MENU_ITEMS = [
   { key: 'sales', label: 'Отдел продаж', path: '/sales', cap: SALES_CAPS },
   { key: 'planning', label: 'Планирование', path: '/planning', cap: ['edit_plan', 'approve_plan', 'sales_all'] },
   { key: 'finance', label: 'Финансы', path: '/finance', cap: 'finance' },
-  { key: 'decisions', label: 'Журнал решений', path: '/decisions', cap: 'decisions' },
+  // «Задачи» вместо «Журнала решений» (владелец 01.12.2026): видят все вошедшие.
+  { key: 'tasks', label: 'Задачи', path: '/tasks', cap: CAP_KEYS },
   { key: 'reference', label: 'Справочник', path: '/reference', cap: 'view_reports' },
 ]
 

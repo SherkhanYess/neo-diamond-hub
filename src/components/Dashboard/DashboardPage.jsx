@@ -10,7 +10,8 @@ import PeriodPicker from '../v2/PeriodPicker'
 import CityFilter, { useCity } from '../v2/CityFilter'
 import { departmentReport, SALES_METRICS } from '../../lib/v2/sales'
 import { loadSalesStructure, loadSalesTargets } from '../../lib/v2/loaders'
-import { listDecisions, isOverdue } from '../../lib/api/decisions'
+import { listTasks } from '../../lib/api/tasks'
+import { isOverdue } from '../../lib/tasks'
 import { salesScope, can } from '../../lib/permissions'
 import { fmtValue } from '../v2/PlanFactTree'
 import { FunnelChart, BarCompare, ProgressRing } from './Charts'
@@ -27,7 +28,7 @@ const WIDGETS = [
   { key: 'tasks', label: 'Выручка по клиентским задачам' },
   { key: 'units', label: 'Подотделы продаж' },
   { key: 'deviations', label: 'Главные отклонения' },
-  { key: 'decisions', label: 'Решения на проверку' },
+  { key: 'decisions', label: 'Просроченные задачи' },
 ]
 
 // Default set by role: marketing sees sources and deviations, sales the
@@ -67,7 +68,7 @@ export default function DashboardPage() {
     }
   }, [shown])
   useEffect(() => {
-    listDecisions().then(setDecisions).catch(() => setDecisions([]))
+    listTasks().then(setDecisions).catch(() => setDecisions([]))
   }, [])
   useEffect(() => {
     Promise.all([loadSalesStructure(), loadSalesTargets(period)]).then(([s, t]) =>
@@ -118,7 +119,8 @@ export default function DashboardPage() {
     () => departmentReport({ units: sales.units, members: sales.members, deals: d.deals, events: d.events, stages: d.stages, targets: sales.targets }),
     [sales, d.deals, d.events, d.stages]
   )
-  const overdue = decisions.filter((x) => isOverdue(x))
+  const todayAlmaty = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10)
+  const overdue = decisions.filter((x) => isOverdue(x, todayAlmaty))
 
   const planRev = t.plan.revenue
   const factRev = t.fact.revenue
@@ -275,13 +277,13 @@ export default function DashboardPage() {
           )}
 
           {has('decisions') && (
-            <button className="dash__card" onClick={() => navigate('/decisions')}>
-              <span className="eyebrow">Решения на проверку</span>
+            <button className="dash__card" onClick={() => navigate('/tasks')}>
+              <span className="eyebrow">Просроченные задачи</span>
               {overdue.length === 0 && <p className="dash__empty">Просроченных нет</p>}
               {overdue.slice(0, 5).map((x) => (
                 <div className="dash__row" key={x.id}>
-                  <span>{x.hypothesis || x.metric_name || 'Решение'}</span>
-                  <b className="dash__neg">{x.check_date ? new Date(x.check_date).toLocaleDateString('ru-RU') : ''}</b>
+                  <span>{x.title}</span>
+                  <b className="dash__neg">{x.due_date ? new Date(x.due_date).toLocaleDateString('ru-RU') : ''}</b>
                 </div>
               ))}
             </button>

@@ -14,7 +14,7 @@ import SourcePage from './components/Marketing/SourcePage'
 import SalesDeptPage from './components/Sales/SalesDeptPage'
 import UnitPage from './components/Sales/UnitPage'
 import { SALES_CAPS } from './lib/permissions'
-import DecisionsPage from './components/Decisions/DecisionsPage'
+import TasksPage from './components/Tasks/TasksPage'
 import CommercePage from './components/Commerce/CommercePage'
 import ReferencePage from './components/Reference/ReferencePage'
 import FinancePage from './components/Finance/FinancePage'
@@ -102,11 +102,13 @@ export default function App() {
               />
               {/* Таплинк is now the «Профиль» converter inside Instagram. */}
               <Route path="/taplink" element={<Navigate to="/marketing" replace />} />
+              {/* «Задачи» вместо «Журнала решений» (01.12.2026); журнал перенесён карточками. */}
+              <Route path="/decisions" element={<Navigate to="/tasks" replace />} />
               <Route
-                path="/decisions"
+                path="/tasks"
                 element={
-                  <ProtectedRoute requireCap="decisions">
-                    <DecisionsPage />
+                  <ProtectedRoute>
+                    <TasksPage />
                   </ProtectedRoute>
                 }
               />

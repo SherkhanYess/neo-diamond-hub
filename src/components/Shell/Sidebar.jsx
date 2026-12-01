@@ -12,6 +12,7 @@ const ICONS = {
   sales: '⇅',
   taplink: '◇',
   decisions: '✓',
+  tasks: '✓',
   reference: '❐',
   settings: '⚙',
 }

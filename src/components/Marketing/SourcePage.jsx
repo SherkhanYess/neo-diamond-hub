@@ -13,7 +13,8 @@ import KpiCards from '../v2/KpiCards'
 import { fmtValue } from '../v2/PlanFactTree'
 import TaplinkPage from '../Taplink/TaplinkPage'
 import EmptyState from '../common/EmptyState'
-import DecisionModal from '../Decisions/DecisionModal'
+import TaskModal from '../Tasks/TaskModal'
+import { listTags, listPeople } from '../../lib/api/tasks'
 import '../v2/v2.css'
 import './Marketing.css'
 
@@ -354,7 +355,7 @@ export default function SourcePage() {
         </div>
         <CityFilter value={cityId} onChange={setCityId} cities={d.city.cities} />
         <button className="btn btn--ghost" onClick={() => setDeciding(true)}>
-          + Решение по источнику
+          + Задача по источнику
         </button>
       </div>
 
@@ -499,12 +500,31 @@ export default function SourcePage() {
       />
 
       {deciding && (
-        <DecisionModal
-          slice={{ brand_id: brandOfSource, demand_source_id: [sourceId], month }}
-          sliceLabel={`${d.byId.brands[brandOfSource]?.name ?? ''} · ${source.name}`}
+        <SourceTask
+          label={`${d.byId.brands[brandOfSource]?.name ?? ''} · ${source.name} · ${month}`}
           onClose={() => setDeciding(false)}
         />
       )}
     </div>
+  )
+}
+
+/** Задача по источнику — та же карточка, что на доске «Задачи», с тегом «Маркетинг». */
+function SourceTask({ label, onClose }) {
+  const [ctx, setCtx] = useState(null)
+  useEffect(() => {
+    Promise.all([listTags(), listPeople()]).then(([tags, people]) => setCtx({ tags, people }))
+  }, [])
+  if (!ctx) return null
+  const mkt = ctx.tags.find((t) => t.name === 'Маркетинг')
+  return (
+    <TaskModal
+      task={{ status: 'todo', title: '', description: `Источник: ${label}`, tag_ids: mkt ? [mkt.id] : [] }}
+      tags={ctx.tags}
+      people={ctx.people}
+      nextPosition={Date.now() / 1e9}
+      subtitle={label}
+      onClose={onClose}
+    />
   )
 }
