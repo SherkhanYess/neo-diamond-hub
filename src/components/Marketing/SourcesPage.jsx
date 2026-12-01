@@ -10,6 +10,7 @@ import { loadAdEntities } from "../../lib/v2/loaders";
 import { fmtValue } from "../v2/PlanFactTree";
 import EmptyState from "../common/EmptyState";
 import ConvertersView from "./ConvertersView";
+import EtalonsView from "./EtalonsView";
 import { StatsBoard } from "../Commerce/StatsView";
 import { CONVERTER_SECTIONS } from "../../lib/analytics/stats";
 import "../v2/v2.css";
@@ -139,6 +140,7 @@ export default function SourcesPage() {
         ["sources", "Источники"],
         ["converters", "Конвертеры"],
         ["weeks", "По неделям"],
+        ["etalons", "Эталоны"],
       ].map(([k, l]) => (
         <button
           key={k}
@@ -153,6 +155,16 @@ export default function SourcesPage() {
 
   // «По неделям» (владелец 01.12.2026): расход, заявки, квалы и цена квала конвертеров Instagram по
   // неделе заявки — видно, куда перенесли бюджет и стал ли квал дешевле. Neo Diamond, все города.
+  // «Эталоны» (владелец 02.12.2026): реестр эталонов креативов и кандидаты по алгоритму теста.
+  if (view === "etalons") {
+    return (
+      <div>
+        {tabs}
+        <EtalonsView />
+      </div>
+    );
+  }
+
   if (view === "weeks") {
     return (
       <div>

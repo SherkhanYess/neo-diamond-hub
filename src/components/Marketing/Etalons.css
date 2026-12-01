@@ -1,0 +1,31 @@
+/* Маркетинг → «Эталоны». */
+.et__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.et__muted { color: var(--ink-400); font-size: 13px; margin: 0; max-width: 760px; }
+.et__err { color: #b3261e; }
+.et__title { font-size: 17px; font-weight: 400; margin: var(--space-4) 0 var(--space-2); }
+.et__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-2); }
+.et__card { background: var(--paper-000); border: 1.5px solid var(--paper-300); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.et__card header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.et__link { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-400); font-weight: 600; }
+.et__since { font-size: 12px; color: var(--ink-400); white-space: nowrap; }
+.et__body { display: flex; gap: 12px; align-items: flex-start; }
+.et__body img, .et__noimg, .et__cand img, .et__warn img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; flex: 0 0 64px; background: var(--paper-100); }
+.et__name { font-weight: 600; color: var(--ink-900); text-decoration: none; }
+a.et__name:hover { text-decoration: underline; }
+.et__nums { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-400); margin-top: 4px; }
+.et__nums b { font-family: var(--font-mono); font-weight: 500; color: var(--ink-800); }
+.et__reason { font-size: 13px; color: var(--ink-600); margin: 0; line-height: 1.45; }
+.et__hist { background: none; border: none; padding: 0; color: var(--ink-400); font: inherit; font-size: 12px; text-align: left; cursor: pointer; text-decoration: underline; }
+.et__old { font-size: 12px; color: var(--ink-400); margin: 0; }
+.et__manual { margin-top: var(--space-2); }
+.et__list { display: flex; flex-direction: column; gap: var(--space-1); }
+.et__cand, .et__warn { display: flex; gap: 12px; background: var(--paper-000); border: 1.5px solid var(--paper-300); border-radius: 18px; padding: 12px 14px; }
+.et__cand.is-second { opacity: 0.8; }
+.et__candbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.et__candhead { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.et__warn { border-color: #f0d9a8; background: #fffaf0; font-size: 13px; }
+.et__warn p { margin: 4px 0 0; color: var(--ink-600); }
+.et__modal { max-width: 600px; max-height: 90vh; overflow-y: auto; }
+.et__text { resize: vertical; font: inherit; }
+.et__form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-2); }
+@media (max-width: 680px) { .et__form { grid-template-columns: 1fr; } .et__candhead { flex-direction: column; } }
