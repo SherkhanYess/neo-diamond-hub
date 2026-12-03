@@ -1,4 +1,5 @@
-// Edge Function: amoCRM → hub sync. Read-only on the CRM side.
+// Edge Function: amoCRM → hub sync. Read-only on the CRM side, with one exception:
+// moveDialogs — «диалог состоялся» after 3+ client replies (0050, dialogStage.js).
 //
 // Auth: header `x-sync-key` = SYNC_KEY secret (pg_cron sends it every 10 min).
 // Body: { mode: 'incremental' }                      — default, cron
@@ -13,6 +14,7 @@ import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-
 import { adShort } from '../_shared/inquiry.js'
 import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
 import { matchClicks, WINDOW_SEC } from '../_shared/siteClick.js'
+import { dialogMove, stillEarly } from '../_shared/analytics/dialogStage.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -492,6 +494,76 @@ async function matchSiteClicks(db: SupabaseClient) {
   return { clicks: clicks.length, deals: input.length, code: r.links.filter((l) => l.match === 'code').length, time, maybe }
 }
 
+// ------------------------------------------------------------------ dialog stage
+// Клиент ответил 3+ раза → сделка на этап «диалог состоялся» (0050, владелец 03.12.2026).
+// cfg.dialog_stage = { enabled, since, rules: { [воронка]: { to, from: [этапы до него] } } }.
+// Только вперёд и один раз на сделку: crm_dialog_moves занимается до записи, этап перечитывается перед ней.
+const MOVES_PER_RUN = 20
+async function moveDialogs(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
+  const ds = cfg.dialog_stage
+  if (!ds?.enabled || !ds.since) return null
+  const rules: Record<string, { to: number; from: number[] }> = ds.rules ?? {}
+  const { data: cands, error } = await db.rpc('dialog_stage_candidates', {
+    p_since: ds.since,
+    p_statuses: Object.values(rules).flatMap((r) => r.from),
+  })
+  if (error) throw new Error(`candidates: ${error.message}`)
+  let moved = 0
+  const errors: string[] = []
+  for (const c of cands ?? []) {
+    if (moved + errors.length >= MOVES_PER_RUN) break
+    const rule = rules[String(c.crm_pipeline_id)]
+    if (!rule) continue
+    const messages = await pages((a, b) =>
+      db.from('crm_chat_events').select('at, dir').in('lead_id', c.chat_ids).order('at').order('id').range(a, b),
+    )
+    const { data: moves, error: mErr } = await db
+      .from('crm_lead_events')
+      .select('at, status_id, prev_id')
+      .eq('lead_id', c.crm_id)
+      .eq('type', 'lead_status_changed')
+    if (mErr) throw new Error(`moves: ${mErr.message}`)
+    const d = dialogMove({ deal: c, messages, moves: moves ?? [], rule, since: ds.since })
+    if (!d.move) continue
+    if (ds.dry_run) {
+      moved++
+      console.log(JSON.stringify({ dialog_dry: c.crm_id, ...d }))
+      continue
+    }
+    const { data: mine, error: cErr } = await db.rpc('claim_dialog_move', {
+      p_lead: c.crm_id,
+      p_pipeline: c.crm_pipeline_id,
+      p_from: c.crm_status_id,
+      p_to: rule.to,
+      p_replies: d.replies,
+      p_dialog_at: d.dialog_at,
+    })
+    if (cErr) throw new Error(`claim: ${cErr.message}`)
+    if (!mine) continue
+    try {
+      const lead = await get(`leads/${c.crm_id}`)
+      if (!stillEarly(lead, c.crm_pipeline_id, rule)) {
+        // Менеджер успел сдвинуть сам — дальше сделка его.
+        await db.from('crm_dialog_moves').update({ moved_at: new Date().toISOString(), error: 'менеджер перенёс раньше' }).eq('lead_id', c.crm_id)
+        continue
+      }
+      const res = await fetch(`https://${cfg.domain}.amocrm.ru/api/v4/leads/${c.crm_id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${Deno.env.get('AMO_TOKEN')!}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pipeline_id: c.crm_pipeline_id, status_id: rule.to }),
+      })
+      if (!res.ok) throw new Error(`amoCRM ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      await db.from('crm_dialog_moves').update({ moved_at: new Date().toISOString(), from_status: lead.status_id, error: null }).eq('lead_id', c.crm_id)
+      moved++
+    } catch (e) {
+      const msg = (e as Error).message.slice(0, 300)
+      errors.push(`${c.crm_id}: ${msg}`)
+      await db.from('crm_dialog_moves').update({ error: msg }).eq('lead_id', c.crm_id)
+    }
+  }
+  return { candidates: (cands ?? []).length, moved, ...(errors.length ? { errors: errors.slice(0, 5) } : {}), ...(ds.dry_run ? { dry_run: true } : {}) }
+}
+
 // Дубли Wazzup (_shared/wazzupPair.js): «Заявка от (…)» с тегом WZ и «Сделка #ID» одного контакта,
 // созданные в пределах TWIN_SECONDS (номера рядом: соседей ищем в пределах TWIN_GAP номеров).
 const TWIN_GAP = 1000
@@ -731,6 +803,13 @@ Deno.serve(async (req) => {
       Object.assign(stats, { site: await matchSiteClicks(db) })
     } catch (e) {
       Object.assign(stats, { site_error: (e as Error).message.slice(0, 200) })
+    }
+    // «Диалог состоялся» в amoCRM (0050). Ошибка здесь тоже не роняет синхронизацию.
+    try {
+      const dialog = await moveDialogs(db, get, cfg)
+      if (dialog) Object.assign(stats, { dialog })
+    } catch (e) {
+      Object.assign(stats, { dialog_error: (e as Error).message.slice(0, 200) })
     }
     await db
       .from('integrations')
