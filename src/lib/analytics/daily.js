@@ -76,7 +76,7 @@ export function monthDays(month) {
  * @param month 'YYYY-MM'; today 'YYYY-MM-DD' (дни после него — пустые)
  * @param deals [{ id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id }]
  * @param events [{ deal_id, stage_id, entered_at }]; stages { qual, set, held }
- * @param spend [{ day, amount, demand_source_id, converter_id, ad_id }] — кабинет (ad_id) и ручные записи
+ * @param spend [{ day, amount, demand_source_id, converter_id }] — кабинет и ручные записи
  * @param dialogs [{ lead_id, first_in, first_out, reply_at }]
  * @param groups { instagram, gis, none } — id источников; { site: [id], wa: [id], profile: [id] } — конвертеры Instagram
  * @returns { month, title, days, rows: [{ section, parent, match, kind, total, byDay }] }
@@ -128,7 +128,6 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   const budgetSite = counter()
   const budgetWa = counter()
   const budgetProfile = counter()
-  const ads = new Map() // день → Set(ad)
   for (const s of spend) {
     const v = Number(s.amount) || 0
     if (!v) continue
@@ -137,12 +136,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
     if (groups.site.includes(s.converter_id)) add(budgetSite, s.day, v)
     if (groups.wa.includes(s.converter_id)) add(budgetWa, s.day, v)
     if (groups.profile.includes(s.converter_id)) add(budgetProfile, s.day, v)
-    if (s.ad_id && inMonth(s.day)) {
-      if (!ads.has(s.day)) ads.set(s.day, new Set())
-      ads.get(s.day).add(s.ad_id)
-    }
   }
-  const adsCount = new Map([...ads].map(([d, set]) => [d, set.size]))
 
   // Заявки новых клиентов
   const leads = counter()
@@ -202,10 +196,10 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
 
   const sum = (m) => [...m.values()].reduce((a, v) => a + v, 0)
   const rows = []
-  const row = (section, parent, match, kind, m, total = sum(m)) => {
+  const row = (section, parent, match, kind, m) => {
     const byDay = {}
     for (const d of days) byDay[d] = live.has(d) ? m.get(d) || 0 : null
-    rows.push({ section, parent, match, kind, total, byDay })
+    rows.push({ section, parent, match, kind, total: sum(m), byDay })
   }
   // Отношение двух рядов (конверсия, средний чек, стоимость заявки): по дню и по месяцу.
   const ratio = (section, parent, match, kind, a, b) => {
@@ -220,8 +214,6 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   row(NEW, 'кол-во бюджета', 'Таргет сайт', 'money', budgetSite)
   row(NEW, 'кол-во бюджета', 'Таргет вотсап', 'money', budgetWa)
   row(NEW, 'кол-во бюджета', 'Таргет на профиль', 'money', budgetProfile)
-  // За месяц — разные объявления с расходом (не сумма по дням).
-  row(NEW, null, 'кол-во рекламных объявлений', 'count', adsCount, new Set([...ads.values()].flatMap((x) => [...x])).size)
   ratio(NEW, null, 'стоимость заявки', 'money', budgetIg, leadsIg)
   row(NEW, null, 'кол-во заявок', 'count', leads)
   row(NEW, 'кол-во заявок', 'Инстаграм', 'count', leadsIg)

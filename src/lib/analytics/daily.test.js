@@ -26,10 +26,10 @@ const events = [
   { deal_id: 6, stage_id: 'q', entered_at: T('2026-11-03') },
 ]
 const spend = [
-  { day: '2026-11-02', amount: 10000, demand_source_id: IG, converter_id: 'c-wa', ad_id: 'a1' },
-  { day: '2026-11-02', amount: 5000, demand_source_id: IG, converter_id: 'c-site', ad_id: 'a2' },
-  { day: '2026-11-02', amount: 0, demand_source_id: IG, converter_id: 'c-site', ad_id: 'a3' },
-  { day: '2026-11-03', amount: 3000, demand_source_id: IG, converter_id: 'c-prof', ad_id: 'a1' },
+  { day: '2026-11-02', amount: 10000, demand_source_id: IG, converter_id: 'c-wa' },
+  { day: '2026-11-02', amount: 5000, demand_source_id: IG, converter_id: 'c-site' },
+  { day: '2026-11-02', amount: 0, demand_source_id: IG, converter_id: 'c-site' },
+  { day: '2026-11-03', amount: 3000, demand_source_id: IG, converter_id: 'c-prof' },
 ]
 const dialogs = [
   { lead_id: 101, first_in: T('2026-11-02', 10), first_out: T('2026-11-02', 11), reply_at: T('2026-11-02', 13), replies: 3 },
@@ -69,11 +69,9 @@ describe('Аналитика дохода по дням', () => {
     expect(R3.rows.find((r) => r.match === 'Без источника').total).toBe(2) // пустой источник — тоже «Без источника»; 2+ сообщения
     expect(R3.rows.find((r) => r.match === 'кол-во заявок').total).toBe(3)
   })
-  it('бюджет, объявления с расходом, стоимость заявки (Инстаграм)', () => {
+  it('бюджет, стоимость заявки (Инстаграм)', () => {
     expect(at(NEW, 'кол-во бюджета').byDay['2026-11-02']).toBe(15000)
     expect(at(NEW, 'Таргет на профиль', 'кол-во бюджета').total).toBe(3000)
-    expect(at(NEW, 'кол-во рекламных объявлений').byDay['2026-11-02']).toBe(2)
-    expect(at(NEW, 'кол-во рекламных объявлений').total).toBe(2) // a1 в оба дня — одно объявление
     expect(at(NEW, 'стоимость заявки').total).toBe(18000 / 2)
   })
   it('воронка новых: диалог (3+ ответа клиента, в день заявки), квал, примерки, продажи — продажа 5.11 ещё не наступила', () => {

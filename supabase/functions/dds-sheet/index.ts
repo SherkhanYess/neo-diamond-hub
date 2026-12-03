@@ -194,7 +194,7 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
       all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.gte('entered_at', start).lt('entered_at', end)),
       // и 45 дней после — переписка по заявкам конца месяца (диалог = 3+ ответа клиента).
       all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.gte('at', shift(start, -14 * 24)).lt('at', shift(end, 45 * 24)).order('at')),
-      all(db, 'ad_daily_stats', 'day, spend, ad_entity_id, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
+      all(db, 'ad_daily_stats', 'day, spend, ad:ad_entities(demand_source_id, converter_id)', (q) => q.gte('day', `${month}-01`).lt('day', `${next}-01`)),
       all(db, 'spend_entries', 'spent_on, amount, demand_source_id, converter_id', (q) => q.eq('is_archived', false).gte('spent_on', `${month}-01`).lt('spent_on', `${next}-01`)),
     ])
     const msgs = byLead(chats)
@@ -210,8 +210,8 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
     for (let i = 0; i < extraCrm.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('crm_id', extraCrm.slice(i, i + 200)))))
     const dialogs = dialogsOf(deals, msgs)
     const spend = [
-      ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id, ad_id: r.ad_entity_id })),
-      ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id, ad_id: null })),
+      ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id })),
+      ...manual.map((r: any) => ({ day: r.spent_on, amount: r.amount, demand_source_id: r.demand_source_id, converter_id: r.converter_id })),
     ]
     const paid = new Map<string, number>()
     const extra = new Map<string, number>()
