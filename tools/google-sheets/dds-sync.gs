@@ -544,6 +544,13 @@ function linkMonthStats() {
 const AN_SHEET = 'аналитика дохода'
 const AN_FROM = '2026-08' // задача куратора 27.11: август–октябрь тоже (из них берут «Статистики недели/мес»)
 const AN_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+// Строки, переименованные в листе (03.12: под «кол-во заявок» — «Заявки сайт / вотсап / профиль»):
+// сначала ищем название хаба, не нашли — эти.
+const AN_ALIAS = {
+  'таргет сайт': ['заявки сайт'],
+  'таргет вотсап': ['заявки вотсап'],
+  'таргет на профиль': ['заявки профиль', 'заявки на профиль'],
+}
 
 function syncAnalytics() {
   const key = PropertiesService.getScriptProperties().getProperty('DDS_KEY')
@@ -562,7 +569,8 @@ function syncAnalytics() {
     const starts = SECTIONS.map(sectionAt).filter(Boolean).sort((a, b) => a - b)
     const sectionEnd = (s) => (starts.find((x) => x > s) || last + 1) - 1
     const find = (from, to, prefix) => {
-      for (let r = from; r <= to; r++) if (labels[r - 1].indexOf(norm(prefix)) === 0) return r
+      for (const name of [prefix, ...(AN_ALIAS[norm(prefix)] || [])])
+        for (let r = from; r <= to; r++) if (labels[r - 1].indexOf(norm(name)) === 0) return r
       return 0
     }
     const rowOf = (x) => {
