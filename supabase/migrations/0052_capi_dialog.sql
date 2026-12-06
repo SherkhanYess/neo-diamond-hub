@@ -41,26 +41,30 @@ begin
     select d.id, d.contact_id, d.is_ignored from deals d
     where d.crm_id ~ '^\d+$' and d.crm_id::bigint in (select lead_id from touched)
   ), cand as (
-    select d.id, d.contact_id, d.created_at from deals d
+    select d.id, d.contact_id, d.created_at, d.crm_id::bigint lead_id from deals d
     where not coalesce(d.is_ignored, false) and d.crm_id ~ '^\d+$'
       and (d.id in (select id from tdeals)
            or d.contact_id in (select contact_id from tdeals where is_ignored and contact_id is not null))
   ), chats as (
-    select c.id deal_id, t.crm_id::bigint lead_id
-    from cand c join deals t
-      on t.crm_id ~ '^\d+$' and (t.id = c.id
-         or (t.contact_id = c.contact_id and t.is_ignored and abs(extract(epoch from t.created_at - c.created_at)) <= 60))
+    select c.id deal_id, c.lead_id from cand c
+    union all
+    select c.id, t.crm_id::bigint from cand c join deals t
+      on t.contact_id = c.contact_id and t.is_ignored and t.id <> c.id and t.crm_id ~ '^\d+$'
+     and abs(extract(epoch from t.created_at - c.created_at)) <= 60
   ), m as (
     select ch.deal_id, e.at, e.dir, lag(e.dir) over (partition by ch.deal_id order by e.at, e.id) prev,
-    min(e.at) filter (where e.dir = 'out') over (partition by ch.deal_id) first_out
+      min(e.at) filter (where e.dir = 'out') over (partition by ch.deal_id) first_out
     from chats ch join crm_chat_events e on e.lead_id = ch.lead_id
   ), r as (
     select deal_id, at, row_number() over (partition by deal_id order by at) rn from m where dir = 'in' and prev = 'out'
-  ), agg as (
+  ), rep as (
     -- ответил = входящее строго позже нашего первого сообщения (как any_reply в dialogOf)
-    select c.id, (select min(m.at) from m where m.deal_id = c.id and m.dir = 'in' and m.at > m.first_out) reply_at,
-      min(r.at) filter (where r.rn = 3) dialog_at
-    from cand c left join r on r.deal_id = c.id group by c.id
+    select deal_id, min(at) filter (where dir = 'in' and at > first_out) reply_at from m group by deal_id
+  ), dlg as (
+    select deal_id, min(at) filter (where rn = 3) dialog_at from r group by deal_id
+  ), agg as (
+    select c.id, rep.reply_at, dlg.dialog_at
+    from cand c left join rep on rep.deal_id = c.id left join dlg on dlg.deal_id = c.id
   )
   update deals d set reply_at = agg.reply_at, dialog_at = agg.dialog_at
   from agg where d.id = agg.id and (d.reply_at is distinct from agg.reply_at or d.dialog_at is distinct from agg.dialog_at);
