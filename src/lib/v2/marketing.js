@@ -74,7 +74,9 @@ export function funnelOf(deals, reached, stages) {
     sales = 0,
     revenue = 0,
     ignored = 0,
-    repeats = 0;
+    repeats = 0,
+    replied = 0,
+    dialogs = 0;
   for (const d of deals) {
     const r = reached.get(d.id) || new Set();
     if (isWon(d)) {
@@ -91,11 +93,20 @@ export function funnelOf(deals, reached, stages) {
     if (r.has(stages.set)) set++;
     if (r.has(stages.held)) held++;
     if (d.is_ignored) ignored++;
+    // Переписка (0052): клиент ответил хоть раз / диалог 3+ — правило «Аналитики дохода».
+    if (d.reply_at) replied++;
+    if (d.dialog_at) dialogs++;
   }
-  return { leads, quals, set, held, sales, revenue, ignored, repeats };
+  return { leads, quals, set, held, sales, revenue, ignored, repeats, replied, dialogs };
 }
 
 const div = (a, b) => (b ? a / b : null);
+// Игнор по переписке, как в «Аналитике дохода»: 1 − диалоги 3+ ÷ заявки.
+export const dialogRatios = (r) => ({
+  reply_share: div(r.replied || 0, r.leads),
+  dialog_share: div(r.dialogs || 0, r.leads),
+  silent_share: r.leads ? 1 - (r.dialogs || 0) / r.leads : null,
+});
 
 // Level 2 — compare the converters of one source.
 // entries: Map converter_id → entry count (visits / clicks) or undefined (н/д).
@@ -258,6 +269,8 @@ export function performanceTree({
           revenue: a.revenue + k.revenue,
           ignored: a.ignored + k.ignored,
           repeats: a.repeats + (k.repeats || 0),
+          replied: a.replied + (k.replied || 0),
+          dialogs: a.dialogs + (k.dialogs || 0),
         }),
         {
           spend: 0,
@@ -272,6 +285,8 @@ export function performanceTree({
           revenue: 0,
           ignored: 0,
           repeats: 0,
+          replied: 0,
+          dialogs: 0,
         },
       );
     }
@@ -295,6 +310,7 @@ export function performanceTree({
       cpq: div(base.spend, base.quals),
       roas: base.spend ? div(base.revenue, base.spend) : null,
       ignore_share: div(base.ignored, base.leads),
+      ...dialogRatios(base),
       low_data: base.quals < minQuals,
       children: kids,
     };
@@ -304,6 +320,34 @@ export function performanceTree({
     .filter((e) => e.level === "campaign")
     .map(node)
     .sort(byStatusThenSpend);
+  // По кабинетам (наш neo almaty против подрядчиков): сумма кампаний кабинета.
+  const byAcc = new Map();
+  for (const c of campaigns) {
+    const k = c.entity.account_id || "—";
+    if (!byAcc.has(k)) byAcc.set(k, []);
+    byAcc.get(k).push(c);
+  }
+  const cabinets = [...byAcc]
+    .map(([account_id, cs]) => {
+      const sum = (f) => cs.reduce((a, c) => a + (c[f] || 0), 0);
+      const b = Object.fromEntries(
+        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs"].map((f) => [f, sum(f)]),
+      );
+      return {
+        account_id,
+        ...b,
+        ctr: div(b.clicks, b.impressions),
+        cpc: div(b.spend, b.clicks),
+        cpm: b.impressions ? (b.spend / b.impressions) * 1000 : null,
+        cr_click_lead: div(b.leads, b.clicks),
+        cpl: div(b.spend, b.leads),
+        cpq: div(b.spend, b.quals),
+        roas: b.spend ? div(b.revenue, b.spend) : null,
+        ignore_share: div(b.ignored, b.leads),
+        ...dialogRatios(b),
+      };
+    })
+    .sort((a, b) => b.spend - a.spend || b.leads - a.leads);
   const known = new Set(
     entities.filter((e) => e.level === "ad").map((e) => e.external_id),
   );
@@ -313,6 +357,7 @@ export function performanceTree({
   );
   return {
     campaigns,
+    cabinets,
     idle: campaigns.filter((c) => c.idle).length,
     noAd: noAd.length ? funnelOf(noAd, reached, stages) : null,
   };

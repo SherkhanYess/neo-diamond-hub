@@ -7,7 +7,7 @@ import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
 import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
-import { loadAdEntities, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
+import { loadAdEntities, loadAdAccountNames, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
 import { getDisplaySettings } from '../../lib/api/settings'
 import KpiCards from '../v2/KpiCards'
 import { fmtValue } from '../v2/PlanFactTree'
@@ -48,13 +48,16 @@ const PERF_COLS = [
   { key: 'cr_click_lead', label: 'Клик → заявка', fmt: 'pct', hint: 'Сколько кликнувших написали' },
   { key: 'cpl', label: 'Цена заявки', fmt: 'money' },
   { key: 'repeats', label: 'Повторные', fmt: 'int', hint: 'Клиент уже оставлял заявку раньше — не новая заявка, но продажа засчитывается' },
+  { key: 'replied', label: 'Ответили', fmt: 'int', hint: 'Заявки, где клиент ответил хоть раз после нашего сообщения (автоответ тоже наш)' },
+  { key: 'dialogs', label: 'Диалог 3+', fmt: 'int', hint: 'Клиент ответил 3+ раза: подряд идущие сообщения — один ответ, самое первое не считается (как в «Аналитике дохода»)' },
+  { key: 'silent_share', label: '% игнора', fmt: 'pct', hint: '1 − диалог 3+ ÷ заявки — как «Процент игнора» в «Аналитике дохода»' },
   { key: 'quals', label: 'Квалы', fmt: 'int' },
   { key: 'cpq', label: 'Цена квала', fmt: 'money' },
   { key: 'held', label: 'Встречи', fmt: 'int' },
   { key: 'sales', label: 'Продажи', fmt: 'int' },
   { key: 'revenue', label: 'Выручка', fmt: 'money' },
   { key: 'roas', label: 'ROAS', fmt: 'ratio1' },
-  { key: 'ignore_share', label: 'Игнор', fmt: 'pct' },
+  { key: 'ignore_share', label: 'Тег «игнор»', fmt: 'pct', hint: 'Доля заявок, которым менеджер поставил тег «игнор» в amoCRM' },
 ]
 
 function Funnelette({ r }) {
@@ -241,6 +244,10 @@ export default function SourcePage() {
   const [deciding, setDeciding] = useState(false)
   const [showIdle, setShowIdle] = useState(false)
   const [creative, setCreative] = useState(null)
+  const [accNames, setAccNames] = useState({})
+  useEffect(() => {
+    loadAdAccountNames().then(setAccNames).catch(() => {})
+  }, [])
 
   const source = d.byId.sources[sourceId]
   const converters = useMemo(
@@ -448,6 +455,34 @@ export default function SourcePage() {
         )}
       </div>
       {creative && <CreativeModal node={creative} onClose={() => setCreative(null)} />}
+      {perf.cabinets.length > 1 && (
+        <div className="rep__table-wrap perf__cabinets">
+          <table className="rep__table pft">
+            <thead>
+              <tr>
+                <th className="rep__lcol">Кабинет</th>
+                {PERF_COLS.map((c) => (
+                  <th key={c.key} title={c.hint || ''}>
+                    {c.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {perf.cabinets.map((r) => (
+                <tr key={r.account_id} className="pft__row pft__row--d0">
+                  <td className="rep__lcol pft__name">{accNames[r.account_id] ?? r.account_id}</td>
+                  {PERF_COLS.map((c) => (
+                    <td key={c.key} className="rep__num mono">
+                      {fmtValue(c.fmt, r[c.key])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {perf.campaigns.length === 0 ? (
         <p className="v2__note">
           Рекламных кампаний, привязанных к этому источнику, нет. Привяжите кампании в Настройках → Рекламные кампании.
@@ -472,7 +507,7 @@ export default function SourcePage() {
                   <td className="rep__lcol">Без объявления</td>
                   {PERF_COLS.map((c) => (
                     <td key={c.key} className="rep__num mono">
-                      {['leads', 'repeats', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
+                      {['leads', 'repeats', 'replied', 'dialogs', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
                     </td>
                   ))}
                 </tr>
@@ -483,7 +518,7 @@ export default function SourcePage() {
       )}
       <p className="v2__note">
         Бюджет по РК не планируется — им распоряжается performance, здесь только факт. Креативы оцениваются по цене
-        квала, доле игнора и квалам; продажи и ROAS на уровне объявления — серым (решения — на уровне кампании и
+        квала, игнору и квалам; «Ответили», «Диалог 3+» и «% игнора» — по переписке amoCRM, как в «Аналитике дохода»; продажи и ROAS на уровне объявления — серым (решения — на уровне кампании и
         группы). Меньше {minQuals} квалов — «мало данных». Сначала — работающие кампании, внутри — по расходу; статус
         из Meta обновляется раз в час. Нажмите на объявление, чтобы посмотреть креатив.
       </p>

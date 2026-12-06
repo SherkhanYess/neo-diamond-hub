@@ -107,7 +107,7 @@ export async function loadAdEntities(brandId) {
     let q = supabase
       .from("ad_entities")
       .select(
-        "id, parent_id, level, cabinet, name, external_id, brand_id, demand_source_id, converter_id, status, thumbnail_url, permalink, preview_url",
+        "id, parent_id, level, cabinet, account_id, name, external_id, brand_id, demand_source_id, converter_id, status, thumbnail_url, permalink, preview_url",
       )
       .order("id")
       .range(from, from + 999);
@@ -378,4 +378,12 @@ export async function loadClosedSales(
     q = byBranch(q, branchId);
     return q;
   });
+}
+
+// Названия рекламных кабинетов Meta (integrations.meta.config.accounts): act_… → «neo almaty».
+export async function loadAdAccountNames() {
+  const { data, error } = await supabase.from("integrations").select("config").eq("key", "meta").maybeSingle();
+  if (error) throw error;
+  const acc = data?.config?.accounts ?? {};
+  return Object.fromEntries(Object.entries(acc).map(([id, a]) => [id, a?.name ?? id]));
 }

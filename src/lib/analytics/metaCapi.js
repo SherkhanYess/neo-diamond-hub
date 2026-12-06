@@ -3,6 +3,8 @@
 // более старое событие, отклоняется вся пачка, поэтому берём с запасом в час.
 // Из списка событий business_messaging встреч нет: «Встреча назначена» = AddToCart,
 // «Встреча состоялась» = InitiateCheckout (порядок воронки Meta: … → корзина → оформление → покупка).
+import { dialogOf, DIALOG_REPLIES } from './daily.js'
+
 export const CAPI_MAX_AGE_MS = 7 * 86400e3 - 3600e3
 
 export const CAPI_DEFAULT_EVENTS = {
@@ -10,6 +12,19 @@ export const CAPI_DEFAULT_EVENTS = {
   'Встреча назначена': 'AddToCart',
   'Встреча состоялась': 'InitiateCheckout',
   'Продажа': 'Purchase',
+  'Диалог 3+': 'LeadSubmitted',
+}
+
+// «Диалог 3+» — не этап воронки, а правило «Аналитики дохода» (dialogOf): клиент ответил 3+ раза,
+// подряд идущие сообщения клиента = 1 ответ, самое первое не считается. Время события — третий ответ.
+// У пачки перезагрузки WhatsApp (is_reload) старая переписка первых 15 минут не считается (как в dialogStage.js).
+export const CAPI_DIALOG_STAGE = 'Диалог 3+'
+const RELOAD_MS = 15 * 60000
+export function dialogStageRow(deal, messages) {
+  const ms = deal.is_reload ? messages.filter((m) => Date.parse(m.at) > Date.parse(deal.created_at) + RELOAD_MS) : messages
+  const d = dialogOf(ms)
+  if (d.replies < DIALOG_REPLIES || !d.dialog_at) return null
+  return { crm_id: String(deal.crm_id), ctwa_clid: deal.ctwa_clid, wa_phone: deal.wa_phone, revenue: null, stage: CAPI_DIALOG_STAGE, entered_at: d.dialog_at }
 }
 
 // Номер WhatsApp сделки — по тегу Kelesu («+77766708505»). Без тега номера не шлём:

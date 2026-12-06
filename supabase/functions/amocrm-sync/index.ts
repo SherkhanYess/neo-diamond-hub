@@ -15,7 +15,7 @@ import { adShort } from '../_shared/inquiry.js'
 import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
 import { matchClicks, WINDOW_SEC } from '../_shared/siteClick.js'
 import { dialogMove, stillEarly } from '../_shared/analytics/dialogStage.js'
-import { capiEvent, waPhoneOf, CAPI_DEFAULT_EVENTS, CAPI_MAX_AGE_MS } from '../_shared/analytics/metaCapi.js'
+import { capiEvent, waPhoneOf, dialogStageRow, CAPI_DEFAULT_EVENTS, CAPI_MAX_AGE_MS } from '../_shared/analytics/metaCapi.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -518,12 +518,29 @@ async function sendCapi(db: SupabaseClient, cfg: Cfg) {
   const events = cc.events ?? CAPI_DEFAULT_EVENTS
   const now = Date.now()
   const since = new Date(Math.max(now - CAPI_MAX_AGE_MS, cc.since ? Date.parse(cc.since) : 0)).toISOString()
-  const { data: rows, error } = await db.rpc('capi_candidates', { p_since: since, p_stages: Object.keys(events) })
+  const { data: stageRows, error } = await db.rpc('capi_candidates', { p_since: since, p_stages: Object.keys(events) })
   if (error) throw new Error(`capi candidates: ${error.message}`)
+  const rows: any[] = [...(stageRows ?? [])]
+  // «Диалог 3+» → LeadSubmitted (0052): переписка всех кандидатов — одной выборкой.
+  if (events['Диалог 3+']) {
+    const { data: dc, error: dErr } = await db.rpc('capi_dialog_candidates', { p_since: since })
+    if (dErr) throw new Error(`capi dialog candidates: ${dErr.message}`)
+    const ids = [...new Set((dc ?? []).flatMap((c: any) => c.chat_ids))]
+    const msgs: any[] = []
+    for (let i = 0; i < ids.length; i += 200) {
+      const part = ids.slice(i, i + 200)
+      msgs.push(...(await pages((a, b) => db.from('crm_chat_events').select('lead_id, at, dir').in('lead_id', part).order('at').order('id').range(a, b))))
+    }
+    for (const c of dc ?? []) {
+      const own = new Set(c.chat_ids.map(Number))
+      const r = dialogStageRow(c, msgs.filter((m) => own.has(Number(m.lead_id))))
+      if (r) rows.push(r)
+    }
+  }
   const skip: Record<string, number> = {}
   const batches = new Map<string, { row: any; event: any }[]>()
   let n = 0
-  for (const row of rows ?? []) {
+  for (const row of rows) {
     if (n >= CAPI_PER_RUN) break
     const r = capiEvent(row, { ...cc, events }, now)
     if (!r.send) {
@@ -578,7 +595,7 @@ async function sendCapi(db: SupabaseClient, cfg: Cfg) {
       if (err) errors.push(err)
     }
   }
-  return { dry_run: !!cc.dry_run, candidates: rows?.length ?? 0, sent, skip, ...(errors.length ? { errors: errors.slice(0, 3) } : {}) }
+  return { dry_run: !!cc.dry_run, candidates: rows.length, sent, skip, ...(errors.length ? { errors: errors.slice(0, 3) } : {}) }
 }
 
 async function moveDialogs(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
@@ -898,6 +915,14 @@ Deno.serve(async (req) => {
       if (dialog) Object.assign(stats, { dialog })
     } catch (e) {
       Object.assign(stats, { dialog_error: (e as Error).message.slice(0, 200) })
+    }
+    // Ответ клиента и диалог 3+ по сделкам (0052) — для игнора в Performance.
+    try {
+      const { data: dlg, error: dErr } = await db.rpc('refresh_deal_dialogs', { p_since: new Date(Date.now() - 86400e3).toISOString() })
+      if (dErr) throw new Error(dErr.message)
+      Object.assign(stats, { dialogs: dlg })
+    } catch (e) {
+      Object.assign(stats, { dialogs_error: (e as Error).message.slice(0, 200) })
     }
     // Meta CAPI (0051). Ошибка здесь не роняет синхронизацию.
     try {

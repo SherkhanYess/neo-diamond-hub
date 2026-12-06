@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { capiEvent, waPhoneOf, CAPI_MAX_AGE_MS } from './metaCapi.js'
+import { capiEvent, waPhoneOf, dialogStageRow, CAPI_MAX_AGE_MS } from './metaCapi.js'
 
 const now = Date.parse('2026-12-07T12:00:00Z')
 const cfg = {
@@ -76,5 +76,30 @@ describe('waPhoneOf', () => {
     expect(waPhoneOf([{ name: 'kelesu' }, { name: '+7 776 670 8505' }])).toBe('+77766708505')
     expect(waPhoneOf(['kelesu', 'WZ (Алматы)'])).toBe(null)
     expect(waPhoneOf([])).toBe(null)
+  })
+})
+
+describe('dialogStageRow → LeadSubmitted', () => {
+  const deal = { crm_id: 12944401, ctwa_clid: 'Afg', wa_phone: '+77766708505', created_at: '2026-12-05T10:00:00Z', is_reload: false }
+  const m = (at, dir) => ({ at: `2026-12-05T${at}:00Z`, dir })
+  const chat = [
+    m('10:00', 'in'), m('10:01', 'out'), // первое сообщение клиента не считается
+    m('10:05', 'in'), m('10:06', 'in'), // подряд — один ответ
+    m('10:10', 'out'), m('10:15', 'in'),
+    m('10:20', 'out'), m('10:25', 'in'), // третий ответ
+    m('10:30', 'out'), m('10:35', 'in'),
+  ]
+  it('время события — третий ответ клиента', () => {
+    const r = dialogStageRow(deal, chat)
+    expect(r).toMatchObject({ crm_id: '12944401', stage: 'Диалог 3+', entered_at: '2026-12-05T10:25:00Z' })
+    const e = capiEvent(r, cfg, Date.parse('2026-12-07T12:00:00Z'))
+    expect(e.event.event_name).toBe('LeadSubmitted')
+    expect(e.event.event_id).toBe('12944401:LeadSubmitted')
+  })
+  it('два ответа — не диалог', () => {
+    expect(dialogStageRow(deal, chat.slice(0, 7))).toBe(null)
+  })
+  it('перезагрузка: первые 15 минут не считаются', () => {
+    expect(dialogStageRow({ ...deal, is_reload: true }, chat)).toBe(null)
   })
 })

@@ -170,3 +170,34 @@ describe('переходы в профиль и CPM', () => {
     expect(t.campaigns[0].profile_visits).toBe(7)
   })
 })
+
+describe('performanceTree: переписка и кабинеты', () => {
+  const entities = [
+    { id: 'c1', level: 'campaign', parent_id: null, external_id: 'c-1', account_id: 'act_our' },
+    { id: 'a1', level: 'ad', parent_id: 'c1', external_id: '0187' },
+    { id: 'c2', level: 'campaign', parent_id: null, external_id: 'c-2', account_id: 'act_taena' },
+    { id: 'a2', level: 'ad', parent_id: 'c2', external_id: '0292' },
+  ]
+  const ds = [
+    { id: 'p', ad_id: '0187', reply_at: '2026-12-01T10:00:00Z', dialog_at: '2026-12-01T11:00:00Z' },
+    { id: 'q', ad_id: '0187', reply_at: '2026-12-01T10:00:00Z' },
+    { id: 'r', ad_id: '0187' },
+    { id: 's', ad_id: '0292' },
+    { id: 't', ad_id: '0292', reply_at: '2026-12-02T10:00:00Z' },
+  ]
+  const stats = [
+    { ad_entity_id: 'a1', spend: 300, impressions: 1000, clicks: 30 },
+    { ad_entity_id: 'a2', spend: 100, impressions: 500, clicks: 10 },
+  ]
+  const { campaigns, cabinets } = performanceTree({ entities, stats, deals: ds, events: [], stages })
+  it('ответили / диалог 3+ / % игнора — у объявления и кампании', () => {
+    const c = campaigns.find((x) => x.entity.id === 'c1')
+    expect(c.children[0]).toMatchObject({ leads: 3, replied: 2, dialogs: 1 })
+    expect(c).toMatchObject({ leads: 3, replied: 2, dialogs: 1 })
+    expect(c.silent_share).toBeCloseTo(2 / 3, 5)
+  })
+  it('сводка по кабинетам', () => {
+    expect(cabinets.map((x) => x.account_id)).toEqual(['act_our', 'act_taena'])
+    expect(cabinets[1]).toMatchObject({ spend: 100, leads: 2, replied: 1, dialogs: 0, silent_share: 1 })
+  })
+})

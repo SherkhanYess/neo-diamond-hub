@@ -278,3 +278,8 @@
   gap: var(--space-1);
   color: var(--ink-600);
 }
+
+/* Performance: сводка по рекламным кабинетам над деревом кампаний */
+.perf__cabinets {
+  margin-bottom: 16px;
+}
