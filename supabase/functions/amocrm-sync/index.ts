@@ -361,6 +361,8 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
       ? person(sold?.by) ?? person(held?.by) ?? person(tl.responsibleAt((held ?? sold)!.at)) ?? person(lead.responsible_user_id)
       : null)
 
+  // Поле «CTWA» пишет только Kelesu; до 02.12 он не ставил тег номера — тогда номер из настроек.
+  const ctwa_clid = fieldText(lead, F.ctwa ?? 422091)
   const deal = {
     crm_id: String(lead.id),
     brand_id: brand.id,
@@ -387,8 +389,8 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
     crm_responsible_id: lead.responsible_user_id,
     crm_updated_at: iso(lead.updated_at),
     // Клик по рекламе WhatsApp (Kelesu) и номер, на который написали, — для Meta CAPI (0051).
-    ctwa_clid: fieldText(lead, F.ctwa ?? 422091),
-    wa_phone: waPhoneOf(lead._embedded?.tags ?? []),
+    ctwa_clid,
+    wa_phone: waPhoneOf(lead._embedded?.tags ?? []) ?? (ctwa_clid ? cfg.capi?.ctwa_default_phone ?? null : null),
   }
   const events = [...tl.first.entries()].map(([stage_id, v]) => ({ stage_id, entered_at: v.at }))
   return { deal, events }
