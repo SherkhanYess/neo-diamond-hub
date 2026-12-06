@@ -15,6 +15,7 @@ import { adShort } from '../_shared/inquiry.js'
 import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
 import { matchClicks, WINDOW_SEC } from '../_shared/siteClick.js'
 import { dialogMove, stillEarly } from '../_shared/analytics/dialogStage.js'
+import { capiEvent, waPhoneOf, CAPI_DEFAULT_EVENTS, CAPI_MAX_AGE_MS } from '../_shared/analytics/metaCapi.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -385,6 +386,9 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
     crm_status_id: lead.status_id,
     crm_responsible_id: lead.responsible_user_id,
     crm_updated_at: iso(lead.updated_at),
+    // Клик по рекламе WhatsApp (Kelesu) и номер, на который написали, — для Meta CAPI (0051).
+    ctwa_clid: fieldText(lead, F.ctwa ?? 422091),
+    wa_phone: waPhoneOf(lead._embedded?.tags ?? []),
   }
   const events = [...tl.first.entries()].map(([stage_id, v]) => ({ stage_id, entered_at: v.at }))
   return { deal, events }
@@ -499,6 +503,82 @@ async function matchSiteClicks(db: SupabaseClient) {
 // cfg.dialog_stage = { enabled, since, rules: { [воронка]: { to, from: [этапы до него] } } }.
 // Только вперёд и один раз на сделку: crm_dialog_moves занимается до записи, этап перечитывается перед ней.
 const MOVES_PER_RUN = 20
+// ------------------------------------------------------------------ Meta CAPI
+// Первые входы в этапы (deal_stage_events) у сделок с ctwa_clid → события Meta Conversions API
+// for Business Messaging (0051, metaCapi.js). Одна отправка на сделку × событие; журнал — meta_capi_events.
+// Шлём только номера из cfg.capi.lines (сейчас — Алматы); токен — секрет META_CAPI_TOKEN.
+const CAPI_PER_RUN = 200
+async function sendCapi(db: SupabaseClient, cfg: Cfg) {
+  const cc = cfg.capi
+  if (!cc?.enabled) return null
+  const token = Deno.env.get('META_CAPI_TOKEN') ?? ''
+  if (!token && !cc.dry_run) return { error: 'no_token' }
+  const events = cc.events ?? CAPI_DEFAULT_EVENTS
+  const now = Date.now()
+  const since = new Date(Math.max(now - CAPI_MAX_AGE_MS, cc.since ? Date.parse(cc.since) : 0)).toISOString()
+  const { data: rows, error } = await db.rpc('capi_candidates', { p_since: since, p_stages: Object.keys(events) })
+  if (error) throw new Error(`capi candidates: ${error.message}`)
+  const skip: Record<string, number> = {}
+  const batches = new Map<string, { row: any; event: any }[]>()
+  let n = 0
+  for (const row of rows ?? []) {
+    if (n >= CAPI_PER_RUN) break
+    const r = capiEvent(row, { ...cc, events }, now)
+    if (!r.send) {
+      skip[r.why] = (skip[r.why] ?? 0) + 1
+      continue
+    }
+    if (!cc.dry_run) {
+      const { data: ok, error: cErr } = await db.rpc('claim_capi_event', {
+        p_crm: row.crm_id, p_event: r.event.event_name, p_stage: row.stage, p_time: row.entered_at,
+        p_value: r.event.custom_data?.value ?? null, p_phone: row.wa_phone, p_dataset: String(r.line.dataset),
+      })
+      if (cErr) throw new Error(`capi claim: ${cErr.message}`)
+      if (!ok) continue
+    }
+    const ds = String(r.line.dataset)
+    if (!batches.has(ds)) batches.set(ds, [])
+    batches.get(ds)!.push({ row, event: r.event })
+    n++
+  }
+  const sent: Record<string, number> = {}
+  const errors: string[] = []
+  for (const [ds, items] of batches) {
+    const count = (name: string) => (sent[name] = (sent[name] ?? 0) + 1)
+    if (cc.dry_run) {
+      for (const it of items) count(it.event.event_name)
+      continue
+    }
+    for (let i = 0; i < items.length; i += 100) {
+      const part = items.slice(i, i + 100)
+      let res: any = null
+      let err: string | null = null
+      try {
+        const r = await fetch(`https://graph.facebook.com/${cc.api_version ?? 'v27.0'}/${ds}/events`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: part.map((x) => x.event), access_token: token }),
+        })
+        res = await r.json().catch(() => null)
+        if (!r.ok || res?.error) err = `${r.status}: ${JSON.stringify(res?.error ?? res).slice(0, 300)}`
+      } catch (e) {
+        err = (e as Error).message.slice(0, 300)
+      }
+      const at = new Date().toISOString()
+      for (const it of part) {
+        await db
+          .from('meta_capi_events')
+          .update(err ? { error: err, response: res } : { sent_at: at, error: null, response: res })
+          .eq('crm_id', it.row.crm_id)
+          .eq('event_name', it.event.event_name)
+        if (!err) count(it.event.event_name)
+      }
+      if (err) errors.push(err)
+    }
+  }
+  return { dry_run: !!cc.dry_run, candidates: rows?.length ?? 0, sent, skip, ...(errors.length ? { errors: errors.slice(0, 3) } : {}) }
+}
+
 async function moveDialogs(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
   const ds = cfg.dialog_stage
   if (!ds?.enabled || !ds.since) return null
@@ -682,6 +762,12 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
       ;(k.deal as any)[f] = (g.deal as any)[f]
     }
   }
+  // Клик CTWA — тоже к считаемой, если своего нет (независимо от UTM).
+  for (const [keptId, ignId] of inheritFrom) {
+    const k = byCrm.get(String(keptId))
+    const g = byCrm.get(String(ignId))
+    if (k && g && !k.deal.ctwa_clid && g.deal.ctwa_clid) Object.assign(k.deal, { ctwa_clid: g.deal.ctwa_clid, wa_phone: g.deal.wa_phone ?? k.deal.wa_phone })
+  }
   const { data: saved, error } = await db
     .from('deals')
     .upsert(mapped.map((m) => m.deal), { onConflict: 'crm_id' })
@@ -810,6 +896,13 @@ Deno.serve(async (req) => {
       if (dialog) Object.assign(stats, { dialog })
     } catch (e) {
       Object.assign(stats, { dialog_error: (e as Error).message.slice(0, 200) })
+    }
+    // Meta CAPI (0051). Ошибка здесь не роняет синхронизацию.
+    try {
+      const capi = await sendCapi(db, cfg)
+      if (capi) Object.assign(stats, { capi })
+    } catch (e) {
+      Object.assign(stats, { capi_error: (e as Error).message.slice(0, 200) })
     }
     await db
       .from('integrations')
