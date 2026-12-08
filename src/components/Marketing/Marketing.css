@@ -283,3 +283,9 @@
 .perf__cabinets {
   margin-bottom: 16px;
 }
+
+/* Конвертеры: строка «Таргет вкл. через профиль/сайт» */
+.perf__assist td {
+  font-style: italic;
+  color: var(--ink-200);
+}

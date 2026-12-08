@@ -32,7 +32,7 @@ export async function loadAdStats(month, brandId) {
     supabase
       .from("ad_daily_stats")
       .select(
-        "day, spend, impressions, clicks, profile_visits, ad:ad_entities(id, parent_id, level, cabinet, name, external_id, brand_id, demand_source_id, converter_id)",
+        "day, spend, impressions, clicks, profile_visits, conversations, ad:ad_entities(id, parent_id, level, cabinet, name, external_id, brand_id, demand_source_id, converter_id)",
       )
       .gte("day", start)
       .lt("day", end),
@@ -45,6 +45,7 @@ export async function loadAdStats(month, brandId) {
       impressions: r.impressions || 0,
       clicks: r.clicks || 0,
       profile_visits: r.profile_visits || 0,
+      conversations: r.conversations || 0,
       ad_entity_id: r.ad.id,
       external_id: r.ad.external_id,
       brand_id: r.ad.brand_id,
@@ -107,7 +108,7 @@ export async function loadAdEntities(brandId) {
     let q = supabase
       .from("ad_entities")
       .select(
-        "id, parent_id, level, cabinet, account_id, name, external_id, brand_id, demand_source_id, converter_id, status, thumbnail_url, permalink, preview_url",
+        "id, parent_id, level, cabinet, account_id, name, external_id, brand_id, demand_source_id, converter_id, destination, status, thumbnail_url, permalink, preview_url",
       )
       .order("id")
       .range(from, from + 999);
@@ -382,10 +383,17 @@ export async function loadClosedSales(
 
 // Названия рекламных кабинетов Meta (integrations.meta.config.accounts): act_… → «neo almaty».
 export async function loadAdAccountNames() {
+  return (await loadMetaUi()).names;
+}
+// Настройки Meta для экрана: названия кабинетов и правило «таргет через профиль/сайт» (adAssist.js).
+export async function loadMetaUi() {
   const { data, error } = await supabase.from("integrations").select("config").eq("key", "meta").maybeSingle();
   if (error) throw error;
   const acc = data?.config?.accounts ?? {};
-  return Object.fromEntries(Object.entries(acc).map(([id, a]) => [id, a?.name ?? id]));
+  return {
+    names: Object.fromEntries(Object.entries(acc).map(([id, a]) => [id, a?.name ?? id])),
+    assist: data?.config?.assist ?? {},
+  };
 }
 
 // Касания рекламы повторными клиентами за период (0053, adTouches.js). Касания за 7 дней до начала

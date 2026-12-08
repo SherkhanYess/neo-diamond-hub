@@ -19,6 +19,7 @@ function safeEqual(a: string, b: string) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 type Cfg = Record<string, any>
+const CONV_ACTION = 'onsite_conversion.messaging_conversation_started_7d'
 
 // ------------------------------------------------------------------ Meta
 function meta(token: string, api: string) {
@@ -89,7 +90,10 @@ async function syncAccount(db: SupabaseClient, all: ReturnType<typeof meta>, cfg
   const rows = await all(`${account}/insights`, {
     level: 'ad',
     time_increment: 1,
-    fields: 'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,instagram_profile_visits',
+    fields: 'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,instagram_profile_visits,actions',
+    // Переписки (actions): атрибуция — как в Ads Manager (настройка группы), день — день самой переписки.
+    use_unified_attribution_setting: 'true',
+    action_report_time: 'conversion',
     time_range: JSON.stringify({ since: from, until: to }),
     limit: 500,
   })
@@ -182,6 +186,8 @@ async function syncAccount(db: SupabaseClient, all: ReturnType<typeof meta>, cfg
       clicks: Number(r.inline_link_clicks) || 0,
       // Переходы в профиль Instagram из объявления (нажали на аккаунт, а не на кнопку).
       profile_visits: Number(r.instagram_profile_visits) || 0,
+      // Начатые переписки (0054): для «через профиль/сайт после клика» (adAssist.js).
+      conversations: Number((r.actions ?? []).find((a: any) => a.action_type === CONV_ACTION)?.value) || 0,
     }
   })
   for (let i = 0; i < stats.length; i += 500) {

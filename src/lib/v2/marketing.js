@@ -219,6 +219,7 @@ export function performanceTree({
   stages,
   minQuals = 10,
   touches = [],
+  assist = new Map(),
 }) {
   const reached = reachedStages(events);
   // Повторные клиенты с рекламы (adTouches.js): лид / ответ / диалог / этапы — объявлению касания.
@@ -259,10 +260,14 @@ export function performanceTree({
       const ds = dealsByAd.get(e.external_id) || [];
       const f = funnelOf(ds, reached, stages);
       const tc = touchBy.get(e.external_id);
+      const as = assist.get(e.external_id);
       base = {
         ...st,
         ...f,
         returned: tc?.returned || 0,
+        // Переписки Meta и «через профиль/сайт после клика» (adAssist.js) — в лиды не входят.
+        conversations: as?.conversations || 0,
+        assist: as?.assist || 0,
         ...(tc
           ? {
               leads: f.leads + tc.returned,
@@ -292,6 +297,8 @@ export function performanceTree({
           replied: a.replied + (k.replied || 0),
           dialogs: a.dialogs + (k.dialogs || 0),
           returned: a.returned + (k.returned || 0),
+          conversations: a.conversations + (k.conversations || 0),
+          assist: a.assist + (k.assist || 0),
         }),
         {
           spend: 0,
@@ -309,6 +316,8 @@ export function performanceTree({
           replied: 0,
           dialogs: 0,
           returned: 0,
+          conversations: 0,
+          assist: 0,
         },
       );
     }
@@ -353,7 +362,7 @@ export function performanceTree({
     .map(([account_id, cs]) => {
       const sum = (f) => cs.reduce((a, c) => a + (c[f] || 0), 0);
       const b = Object.fromEntries(
-        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs", "returned"].map((f) => [f, sum(f)]),
+        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs", "returned", "conversations", "assist"].map((f) => [f, sum(f)]),
       );
       return {
         account_id,

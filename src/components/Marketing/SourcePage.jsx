@@ -7,8 +7,9 @@ import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
 import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
-import { loadAdEntities, loadAdAccountNames, loadAdTouches, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
+import { loadAdEntities, loadMetaUi, loadAdTouches, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
 import { countedTouches } from '../../lib/v2/adTouches'
+import { adAssist, assistRule, splitAssist } from '../../lib/v2/adAssist'
 import { getDisplaySettings } from '../../lib/api/settings'
 import KpiCards from '../v2/KpiCards'
 import { fmtValue } from '../v2/PlanFactTree'
@@ -50,6 +51,8 @@ const PERF_COLS = [
   { key: 'cpl', label: 'Цена заявки', fmt: 'money' },
   { key: 'repeats', label: 'Повторные', fmt: 'int', hint: 'Клиент уже оставлял заявку раньше — не новая заявка, но продажа засчитывается' },
   { key: 'returned', label: 'Вернулись', fmt: 'int', hint: 'Клиенты с уже существующей сделкой, снова написавшие по клику на это объявление после 7+ дней тишины (как «начатая переписка» в Meta). Уже входят в «Заявки», «Ответили», «Диалог 3+» и «Квалы»; продажа остаётся на их сделке' },
+  { key: 'conversations', label: 'Переписки Meta', fmt: 'int', hint: 'Начатые переписки по данным Meta (атрибуция как в Ads Manager)' },
+  { key: 'assist', label: 'Через профиль/сайт', fmt: 'int', hint: 'Кликнули по объявлению, а написали позже через профиль или сайт: переписки Meta − заявки хаба с этим объявлением, по дням (не меньше нуля). Только WhatsApp Алматы. В «Заявки» не входят; квалы и продажи — только по сделкам с объявлением' },
   { key: 'replied', label: 'Ответили', fmt: 'int', hint: 'Заявки, где клиент ответил хоть раз после нашего сообщения (автоответ тоже наш)' },
   { key: 'dialogs', label: 'Диалог 3+', fmt: 'int', hint: 'Клиент ответил 3+ раза: подряд идущие сообщения — один ответ, самое первое не считается (как в «Аналитике дохода»)' },
   { key: 'silent_share', label: '% игнора', fmt: 'pct', hint: '1 − диалог 3+ ÷ заявки — как «Процент игнора» в «Аналитике дохода»' },
@@ -246,9 +249,10 @@ export default function SourcePage() {
   const [deciding, setDeciding] = useState(false)
   const [showIdle, setShowIdle] = useState(false)
   const [creative, setCreative] = useState(null)
-  const [accNames, setAccNames] = useState({})
+  const [metaUi, setMetaUi] = useState({ names: {}, assist: {} })
+  const accNames = metaUi.names
   useEffect(() => {
-    loadAdAccountNames().then(setAccNames).catch(() => {})
+    loadMetaUi().then(setMetaUi).catch(() => {})
   }, [])
   const [touchRaw, setTouchRaw] = useState(null)
 
@@ -330,6 +334,51 @@ export default function SourcePage() {
   }, [period])
   const touches = useMemo(() => (touchRaw ? countedTouches(touchRaw.rows, touchRaw) : []), [touchRaw])
 
+  // Таргет через профиль / сайт (adAssist.js): переписки Meta − лиды хаба по объявлению за день.
+  const assist = useMemo(() => {
+    const byId = new Map(entities.map((e) => [e.id, e]))
+    const campOf = (e) => {
+      let x = e
+      while (x && x.level !== 'campaign') x = byId.get(x.parent_id)
+      return x
+    }
+    const ok = assistRule(metaUi.assist)
+    const adByExt = new Map(entities.filter((e) => e.level === 'ad').map((e) => [e.external_id, e]))
+    const eligible = (ext) => {
+      const a = adByExt.get(ext)
+      return !!a && ok(a, campOf(a)?.name)
+    }
+    const res = adAssist({ stats: d.adStats, deals, touches, eligible })
+    const ids = converters.filter((c) => c.entry_source === 'instagram' || c.entry_source === 'site').map((c) => c.id)
+    const convOfAds = new Map()
+    for (const ext of res.byAd.keys()) {
+      const c = adByExt.get(ext)?.converter_id
+      if (c) convOfAds.set(c, (convOfAds.get(c) || 0) + 1)
+    }
+    const adsConv = [...convOfAds].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+    return { ...res, minus: splitAssist({ byDay: res.byDay, deals, ids }), adsConv }
+  }, [entities, metaUi.assist, d.adStats, deals, touches, converters])
+
+  // Конвертеры с поправкой: профиль / сайт − пришедшие после клика, строка «Таргет вкл. через профиль/сайт».
+  const convRows = useMemo(() => {
+    const withLeads = (r, leads) => ({
+      ...r,
+      leads,
+      cr_entry_lead: r.entry ? leads / r.entry : r.cr_entry_lead,
+      cr_lead_qual: leads ? r.quals / leads : null,
+      cpl: r.budget == null || !leads ? null : r.budget / leads,
+    })
+    const out = []
+    for (const r of funnels.rows) {
+      const minus = assist.minus.get(r.converter.id) || 0
+      out.push(minus ? { ...withLeads(r, r.leads - minus), assistMinus: minus } : r)
+      if (assist.total && r.converter.id === assist.adsConv) {
+        out.push({ ...withLeads(r, r.leads + assist.total), converter: { id: 'assist', name: 'Таргет вкл. через профиль/сайт' }, assistRow: true })
+      }
+    }
+    return out
+  }, [funnels.rows, assist])
+
   const perf = useMemo(() => {
     const ids = new Set(entities.map((e) => e.id))
     return performanceTree({
@@ -340,8 +389,9 @@ export default function SourcePage() {
       stages: d.stages,
       minQuals,
       touches,
+      assist: assist.byAd,
     })
-  }, [entities, d.adStats, deals, d.events, d.stages, minQuals, touches])
+  }, [entities, d.adStats, deals, d.events, d.stages, minQuals, touches, assist.byAd])
 
   if (!d.loading && !source) {
     return <EmptyState title="Источник не найден" description="Возможно, он относится к другому бренду." action={<button className="btn btn--primary" onClick={() => navigate('/marketing')}>К источникам</button>} />
@@ -400,9 +450,21 @@ export default function SourcePage() {
               </tr>
             </thead>
             <tbody>
-              {funnels.rows.map((r) => (
-                <tr key={r.converter.id}>
-                  <td className="rep__lcol pft__name">{r.converter.name}</td>
+              {convRows.map((r) => (
+                <tr key={r.converter.id} className={r.assistRow ? 'perf__assist' : ''}>
+                  <td
+                    className="rep__lcol pft__name"
+                    title={
+                      r.assistRow
+                        ? `Реклама → WhatsApp + ${assist.total} написавших через профиль или сайт после клика (переписки Meta − лиды хаба по объявлению за день). Квалы и продажи — только по сделкам с объявлением`
+                        : r.assistMinus
+                          ? `Без ${r.assistMinus} пришедших после клика по рекламе — они в строке «Таргет вкл. через профиль/сайт»`
+                          : ''
+                    }
+                  >
+                    {r.converter.name}
+                    {r.assistMinus ? <span className="perf__badge">−{r.assistMinus} после клика</span> : null}
+                  </td>
                   <td>
                     <Funnelette r={r} />
                   </td>
@@ -433,6 +495,9 @@ export default function SourcePage() {
         «Повторные» — клиент уже оставлял заявку раньше: в заявки и конверсии не входит, его продажа и выручка
         засчитываются. «Клики» — у профиля переходы в профиль Instagram, у рекламы клики по ссылке, у сайта сессии;
         «В профиль» — сколько людей из воронки перешли в профиль Instagram вместо её кнопки; «н/д» — данных нет.
+        «Таргет вкл. через профиль/сайт» — реклама WhatsApp Алматы плюс те, кто кликнул по объявлению, а написал позже через
+        профиль или сайт (переписки Meta − заявки хаба по объявлению за день); на столько же уменьшены профиль и сайт —
+        по дням, пропорционально их заявкам. Квалы и продажи не переносятся.
       </p>
 
       {profileBlock && <ProfileVisits block={profileBlock} />}
