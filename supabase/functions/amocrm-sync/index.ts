@@ -16,6 +16,7 @@ import { findPair, ignoredOf } from '../_shared/wazzupPair.js'
 import { matchClicks, WINDOW_SEC } from '../_shared/siteClick.js'
 import { dialogMove, stillEarly } from '../_shared/analytics/dialogStage.js'
 import { capiEvent, waPhoneOf, dialogStageRow, CAPI_DEFAULT_EVENTS, CAPI_MAX_AGE_MS } from '../_shared/analytics/metaCapi.js'
+import { pickLead, planFor } from '../_shared/analytics/waMatch.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -598,6 +599,86 @@ async function sendCapi(db: SupabaseClient, cfg: Cfg) {
   return { dry_run: !!cc.dry_run, candidates: rows.length, sent, skip, ...(errors.length ? { errors: errors.slice(0, 3) } : {}) }
 }
 
+// ------------------------------------------------------------------ WhatsApp Астаны (Cloud API, 0055)
+// Входящие с рекламой из wa-hook → сделка amoCRM (телефон + время, waMatch.js) → что записать (только пустые
+// поля, как Kelesu в Алматы). Пока cfg.wa_inbound.write не true — только журнал (plan), в amoCRM не пишем.
+const WA_PER_RUN = 20
+const WA_RETRY_MS = 15 * 60e3
+async function matchWaInbound(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
+  const wc = cfg.wa_inbound
+  if (!wc?.enabled) return null
+  // Хранение 30 дней.
+  await db.from('wa_inbound').delete().lt('at', new Date(Date.now() - 30 * 86400e3).toISOString())
+  // Без рекламы сверять нечего.
+  await db.from('wa_inbound').update({ match_status: 'skipped' }).is('match_status', null).is('ad_id', null)
+  const { data: rows, error } = await db
+    .from('wa_inbound')
+    .select('*')
+    .is('match_status', null)
+    .lt('at', new Date(Date.now() - 60e3).toISOString())
+    .order('at')
+    .limit(WA_PER_RUN)
+  if (error) throw new Error(`wa_inbound: ${error.message}`)
+  const out = { checked: 0, found: 0, not_found: 0, written: 0, errors: [] as string[] }
+  for (const r of rows ?? []) {
+    out.checked++
+    try {
+      const phone = String(r.wa_from ?? '').replace(/\D/g, '')
+      const cs = phone ? (await get('contacts', { query: phone, with: 'leads', limit: 50 }))?._embedded?.contacts ?? [] : []
+      const ids = [...new Set(cs.flatMap((c: any) => (c._embedded?.leads ?? []).map((l: any) => Number(l.id))))] as number[]
+      const leads: any[] = []
+      for (let i = 0; i < ids.length; i += 50) {
+        const lr = await get('leads', { 'filter[id]': ids.slice(i, i + 50), limit: 250 })
+        leads.push(...(lr?._embedded?.leads ?? []))
+      }
+      const t = Date.parse(r.at)
+      const { data: chatIns } = ids.length
+        ? await db
+            .from('crm_chat_events')
+            .select('lead_id, at')
+            .eq('dir', 'in')
+            .in('lead_id', ids)
+            .gte('at', new Date(t - 10 * 60e3).toISOString())
+            .lte('at', new Date(t + 10 * 60e3).toISOString())
+        : { data: [] }
+      const hit = pickLead({ at: r.at, leads, chatIns: chatIns ?? [] })
+      if (!hit) {
+        const late = Date.now() - t > WA_RETRY_MS
+        await db.from('wa_inbound').update({ match_attempts: r.match_attempts + 1, ...(late ? { match_status: 'not_found' } : {}) }).eq('wamid', r.wamid)
+        if (late) out.not_found++
+        continue
+      }
+      const lead = leads.find((l) => Number(l.id) === hit.lead_id)
+      const plan = { how: hit.how, ...planFor(lead, r, wc.tag ?? '+77776908505') }
+      let written_at: string | null = null
+      if (wc.write === true && (Object.keys(plan.set).length || plan.tag)) {
+        const body: any = {
+          custom_fields_values: Object.entries(plan.set).map(([id, v]) => ({ field_id: Number(id), values: [{ value: v }] })),
+        }
+        if (plan.tag) body._embedded = { tags: [...(lead._embedded?.tags ?? []).map((x: any) => ({ id: x.id })), { name: plan.tag }] }
+        const res = await fetch(`https://${cfg.domain}.amocrm.ru/api/v4/leads/${hit.lead_id}`, {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${Deno.env.get('AMO_TOKEN')!}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!res.ok) throw new Error(`amoCRM ${res.status}: ${(await res.text()).slice(0, 200)}`)
+        written_at = new Date().toISOString()
+        out.written++
+      }
+      await db
+        .from('wa_inbound')
+        .update({ match_status: 'found', match_attempts: r.match_attempts + 1, lead_id: hit.lead_id, plan, written_at, error: null })
+        .eq('wamid', r.wamid)
+      out.found++
+    } catch (e) {
+      const msg = (e as Error).message.slice(0, 300)
+      out.errors.push(`${r.wamid}: ${msg}`)
+      await db.from('wa_inbound').update({ match_attempts: r.match_attempts + 1, error: msg }).eq('wamid', r.wamid)
+    }
+  }
+  return { ...out, errors: out.errors.slice(0, 3), ...(wc.write === true ? {} : { dry_run: true }) }
+}
+
 async function moveDialogs(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
   const ds = cfg.dialog_stage
   if (!ds?.enabled || !ds.since) return null
@@ -923,6 +1004,13 @@ Deno.serve(async (req) => {
       Object.assign(stats, { dialogs: dlg })
     } catch (e) {
       Object.assign(stats, { dialogs_error: (e as Error).message.slice(0, 200) })
+    }
+    // WhatsApp Астаны из Cloud API → сделки (0055). Ошибка здесь не роняет синхронизацию.
+    try {
+      const wa = await matchWaInbound(db, get, cfg)
+      if (wa) Object.assign(stats, { wa })
+    } catch (e) {
+      Object.assign(stats, { wa_error: (e as Error).message.slice(0, 200) })
     }
     // Meta CAPI (0051). Ошибка здесь не роняет синхронизацию.
     try {
