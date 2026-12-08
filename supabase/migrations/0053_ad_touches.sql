@@ -7,7 +7,9 @@
 create or replace function ad_touches(p_from timestamptz, p_to timestamptz)
 returns table (deal_id uuid, crm_id text, ad_id text, at timestamptz, kind text, prev_msg_at timestamptz,
   reply_at timestamptz, dialog_at timestamptz, qual_at timestamptz, set_at timestamptz, held_at timestamptz)
-language sql stable security invoker set search_path = public as $$
+language sql stable security definer set search_path = public as $$
+  -- security definer: под RLS (построчные has_cap по deals / чатам) запрос не укладывается в таймаут;
+  -- доступ проверяем один раз — как у чтения отчётов.
   with inq as (
     select i.lead_id, i.ad_id, min(i.at) at from crm_inquiries i
     where i.ad_id is not null and i.at >= p_from - interval '7 days' and i.at < p_to
@@ -15,11 +17,11 @@ language sql stable security invoker set search_path = public as $$
   ), cand as (
     select d.id deal_id, d.crm_id, d.contact_id, inq.ad_id, inq.at, 'return'::text kind
     from inq join deals d on d.crm_id = inq.lead_id::text
-    where inq.at > d.created_at + interval '10 minutes' and not coalesce(d.is_ignored, false) and not coalesce(d.is_repeat, false)
+    where (has_cap('view_reports') or has_cap('settings')) and inq.at > d.created_at + interval '10 minutes' and not coalesce(d.is_ignored, false) and not coalesce(d.is_repeat, false)
     union all
     select d.id, d.crm_id, d.contact_id, d.ad_id, d.created_at, 'repeat_deal'
     from deals d
-    where d.ad_id is not null and d.is_unique = false and not coalesce(d.is_ignored, false) and not coalesce(d.is_repeat, false)
+    where (has_cap('view_reports') or has_cap('settings')) and d.ad_id is not null and d.is_unique = false and not coalesce(d.is_ignored, false) and not coalesce(d.is_repeat, false)
       and d.created_at >= p_from - interval '7 days' and d.created_at < p_to and d.crm_id ~ '^\d+$'
   )
   select c.deal_id, c.crm_id, c.ad_id, c.at, c.kind, pm.prev_msg_at, dl.reply_at, dl.dialog_at,
@@ -55,4 +57,5 @@ language sql stable security invoker set search_path = public as $$
   ) dl
   where c.at >= p_from - interval '7 days'
 $$;
+revoke all on function ad_touches(timestamptz, timestamptz) from public, anon;
 grant execute on function ad_touches(timestamptz, timestamptz) to authenticated;
