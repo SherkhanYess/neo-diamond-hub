@@ -387,3 +387,12 @@ export async function loadAdAccountNames() {
   const acc = data?.config?.accounts ?? {};
   return Object.fromEntries(Object.entries(acc).map(([id, a]) => [id, a?.name ?? id]));
 }
+
+// Касания рекламы повторными клиентами за период (0053, adTouches.js). Касания за 7 дней до начала
+// периода тоже приходят — для окна; считает countedTouches.
+export async function loadAdTouches(period) {
+  const { start, end } = periodTs(period);
+  const { data, error } = await supabase.rpc("ad_touches", { p_from: start, p_to: end });
+  if (error) throw error;
+  return { rows: data ?? [], from: start, to: end };
+}

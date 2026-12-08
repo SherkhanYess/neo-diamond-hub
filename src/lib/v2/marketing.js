@@ -1,5 +1,6 @@
 // Маркетинг: demand sources → converters → ad campaigns. Pure functions over
 // the same cohort/spend/plans as Коммерция.
+import { touchesByAd } from "./adTouches";
 import {
   UNKNOWN,
   emptySums,
@@ -217,8 +218,11 @@ export function performanceTree({
   events,
   stages,
   minQuals = 10,
+  touches = [],
 }) {
   const reached = reachedStages(events);
+  // Повторные клиенты с рекламы (adTouches.js): лид / ответ / диалог / этапы — объявлению касания.
+  const touchBy = touchesByAd(touches);
   const statBy = new Map();
   for (const s of stats) {
     const cur = statBy.get(s.ad_entity_id) || {
@@ -253,7 +257,23 @@ export function performanceTree({
         profile_visits: 0,
       };
       const ds = dealsByAd.get(e.external_id) || [];
-      base = { ...st, ...funnelOf(ds, reached, stages) };
+      const f = funnelOf(ds, reached, stages);
+      const tc = touchBy.get(e.external_id);
+      base = {
+        ...st,
+        ...f,
+        returned: tc?.returned || 0,
+        ...(tc
+          ? {
+              leads: f.leads + tc.returned,
+              replied: f.replied + tc.replied,
+              dialogs: f.dialogs + tc.dialogs,
+              quals: f.quals + tc.quals,
+              set: f.set + tc.set,
+              held: f.held + tc.held,
+            }
+          : {}),
+      };
     } else {
       base = kids.reduce(
         (a, k) => ({
@@ -271,6 +291,7 @@ export function performanceTree({
           repeats: a.repeats + (k.repeats || 0),
           replied: a.replied + (k.replied || 0),
           dialogs: a.dialogs + (k.dialogs || 0),
+          returned: a.returned + (k.returned || 0),
         }),
         {
           spend: 0,
@@ -287,6 +308,7 @@ export function performanceTree({
           repeats: 0,
           replied: 0,
           dialogs: 0,
+          returned: 0,
         },
       );
     }
@@ -331,7 +353,7 @@ export function performanceTree({
     .map(([account_id, cs]) => {
       const sum = (f) => cs.reduce((a, c) => a + (c[f] || 0), 0);
       const b = Object.fromEntries(
-        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs"].map((f) => [f, sum(f)]),
+        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs", "returned"].map((f) => [f, sum(f)]),
       );
       return {
         account_id,

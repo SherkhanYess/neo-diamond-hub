@@ -7,7 +7,8 @@ import { usePeriod } from '../../context/PeriodContext'
 import PeriodPicker from '../v2/PeriodPicker'
 import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
-import { loadAdEntities, loadAdAccountNames, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
+import { loadAdEntities, loadAdAccountNames, loadAdTouches, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
+import { countedTouches } from '../../lib/v2/adTouches'
 import { getDisplaySettings } from '../../lib/api/settings'
 import KpiCards from '../v2/KpiCards'
 import { fmtValue } from '../v2/PlanFactTree'
@@ -48,6 +49,7 @@ const PERF_COLS = [
   { key: 'cr_click_lead', label: 'Клик → заявка', fmt: 'pct', hint: 'Сколько кликнувших написали' },
   { key: 'cpl', label: 'Цена заявки', fmt: 'money' },
   { key: 'repeats', label: 'Повторные', fmt: 'int', hint: 'Клиент уже оставлял заявку раньше — не новая заявка, но продажа засчитывается' },
+  { key: 'returned', label: 'Вернулись', fmt: 'int', hint: 'Клиенты с уже существующей сделкой, снова написавшие по клику на это объявление после 7+ дней тишины (как «начатая переписка» в Meta). Уже входят в «Заявки», «Ответили», «Диалог 3+» и «Квалы»; продажа остаётся на их сделке' },
   { key: 'replied', label: 'Ответили', fmt: 'int', hint: 'Заявки, где клиент ответил хоть раз после нашего сообщения (автоответ тоже наш)' },
   { key: 'dialogs', label: 'Диалог 3+', fmt: 'int', hint: 'Клиент ответил 3+ раза: подряд идущие сообщения — один ответ, самое первое не считается (как в «Аналитике дохода»)' },
   { key: 'silent_share', label: '% игнора', fmt: 'pct', hint: '1 − диалог 3+ ÷ заявки — как «Процент игнора» в «Аналитике дохода»' },
@@ -248,6 +250,7 @@ export default function SourcePage() {
   useEffect(() => {
     loadAdAccountNames().then(setAccNames).catch(() => {})
   }, [])
+  const [touchRaw, setTouchRaw] = useState(null)
 
   const source = d.byId.sources[sourceId]
   const converters = useMemo(
@@ -317,6 +320,16 @@ export default function SourcePage() {
       : null
   }, [converters, entries, funnels.rows, profileVisits])
 
+  // Повторные клиенты, пришедшие с рекламы, — лиды объявлений (0053, adTouches.js).
+  useEffect(() => {
+    let live = true
+    loadAdTouches(period).then((r) => live && setTouchRaw(r)).catch(() => live && setTouchRaw(null))
+    return () => {
+      live = false
+    }
+  }, [period])
+  const touches = useMemo(() => (touchRaw ? countedTouches(touchRaw.rows, touchRaw) : []), [touchRaw])
+
   const perf = useMemo(() => {
     const ids = new Set(entities.map((e) => e.id))
     return performanceTree({
@@ -326,8 +339,9 @@ export default function SourcePage() {
       events: d.events,
       stages: d.stages,
       minQuals,
+      touches,
     })
-  }, [entities, d.adStats, deals, d.events, d.stages, minQuals])
+  }, [entities, d.adStats, deals, d.events, d.stages, minQuals, touches])
 
   if (!d.loading && !source) {
     return <EmptyState title="Источник не найден" description="Возможно, он относится к другому бренду." action={<button className="btn btn--primary" onClick={() => navigate('/marketing')}>К источникам</button>} />
@@ -507,7 +521,7 @@ export default function SourcePage() {
                   <td className="rep__lcol">Без объявления</td>
                   {PERF_COLS.map((c) => (
                     <td key={c.key} className="rep__num mono">
-                      {['leads', 'repeats', 'replied', 'dialogs', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
+                      {['leads', 'repeats', 'returned', 'replied', 'dialogs', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
                     </td>
                   ))}
                 </tr>
