@@ -349,7 +349,8 @@ export default function SourcePage() {
       return !!a && ok(a, campOf(a)?.name)
     }
     const res = adAssist({ stats: d.adStats, deals, touches, eligible })
-    const ids = [...converters.filter((c) => c.entry_source === 'instagram'), ...converters.filter((c) => c.entry_source === 'site')].map((c) => c.id)
+    // Только профиль (владелец 09.12: «Да, только профиль»): заявки сайта остаются в «Сайт» по их кодам входа.
+    const ids = converters.filter((c) => c.entry_source === 'instagram').map((c) => c.id)
     const convOfAds = new Map()
     for (const ext of res.byAd.keys()) {
       const c = adByExt.get(ext)?.converter_id
@@ -362,7 +363,8 @@ export default function SourcePage() {
     const net = netAssistByDay({ byDay: res.byDay, deals: onPhone, adsIds: adsConv ? [adsConv] : [] })
     const minus = splitAssist({ byDay: net, deals: onPhone, ids })
     const moved = [...minus.values()].reduce((a, v) => a + v, 0)
-    return { ...res, minus, moved, adsConv }
+    const netTotal = [...net.values()].reduce((a, v) => a + v, 0)
+    return { ...res, minus, moved, notFound: netTotal - moved, adsConv }
   }, [entities, metaUi.assist, d.adStats, deals, touches, converters])
 
   // Конвертеры с поправкой: профиль / сайт − пришедшие после клика, строка «Таргет вкл. через профиль/сайт».
@@ -462,7 +464,7 @@ export default function SourcePage() {
                     className="rep__lcol pft__name"
                     title={
                       r.assistRow
-                        ? `Реклама → WhatsApp + ${assist.moved} заявок профиля и сайта на WhatsApp Алматы, пришедших после клика (по объявлениям разница «переписки Meta − заявки хаба» — ${assist.total}; остальное хаб видит как рекламу без кода объявления или без источника). Квалы и продажи — только по сделкам с объявлением`
+                        ? `Реклама → WhatsApp + ${assist.moved} заявок профиля на WhatsApp Алматы, пришедших после клика. По объявлениям разница «переписки Meta − заявки хаба» — ${assist.total}; рекламные заявки без кода уже в «Реклама → WhatsApp»; не найдено — ${assist.notFound} (заявок профиля за день не хватило). Квалы и продажи — только по сделкам с объявлением`
                         : r.assistMinus
                           ? `Без ${r.assistMinus} пришедших после клика по рекламе — они в строке «Таргет вкл. через профиль/сайт»`
                           : ''
@@ -501,10 +503,10 @@ export default function SourcePage() {
         «Повторные» — клиент уже оставлял заявку раньше: в заявки и конверсии не входит, его продажа и выручка
         засчитываются. «Клики» — у профиля переходы в профиль Instagram, у рекламы клики по ссылке, у сайта сессии;
         «В профиль» — сколько людей из воронки перешли в профиль Instagram вместо её кнопки; «н/д» — данных нет.
-        «Таргет вкл. через профиль/сайт» — «Реклама → WhatsApp» плюс заявки профиля и сайта на WhatsApp Алматы, пришедшие
-        после клика: по дням разница «переписки Meta − заявки хаба по объявлениям» за вычетом рекламных заявок без кода,
-        сначала из профиля, из сайта — только если заявок профиля за день не хватило; на столько же они и уменьшены.
-        Квалы и продажи не переносятся.
+        «Таргет вкл. через профиль/сайт» — «Реклама → WhatsApp» плюс заявки профиля на WhatsApp Алматы, пришедшие после клика:
+        по дням разница «переписки Meta − заявки хаба по объявлениям» за вычетом рекламных заявок без кода; на столько же
+        уменьшен профиль. Сайт не трогаем — его заявки по кодам входа. Если профиля за день не хватило, остаток — «не найдено»
+        (в подсказке строки). Квалы и продажи не переносятся.
       </p>
 
       {profileBlock && <ProfileVisits block={profileBlock} />}
