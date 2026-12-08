@@ -49,10 +49,11 @@ describe('splitAssist', () => {
     { converter_id: 'p', created_at: '2026-12-08T07:00:00Z' },
     { converter_id: 's', created_at: '2026-12-08T07:00:00Z' },
   ]
-  it('пропорционально заявкам дня', () => {
+  it('сначала профиль, потом сайт', () => {
     const r = (n, day = '2026-12-08') => Object.fromEntries(splitAssist({ byDay: new Map([[day, n]]), deals: ds, ids: ['p', 's'] }))
     expect(r(2)).toEqual({ p: 2 })
     expect(r(4)).toEqual({ p: 3, s: 1 })
+    expect(r(3)).toEqual({ p: 3 })
   })
   it('не больше их заявок', () => {
     const r = (n, day = '2026-12-08') => Object.fromEntries(splitAssist({ byDay: new Map([[day, n]]), deals: ds, ids: ['p', 's'] }))

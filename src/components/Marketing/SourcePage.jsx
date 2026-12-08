@@ -349,7 +349,7 @@ export default function SourcePage() {
       return !!a && ok(a, campOf(a)?.name)
     }
     const res = adAssist({ stats: d.adStats, deals, touches, eligible })
-    const ids = converters.filter((c) => c.entry_source === 'instagram' || c.entry_source === 'site').map((c) => c.id)
+    const ids = [...converters.filter((c) => c.entry_source === 'instagram'), ...converters.filter((c) => c.entry_source === 'site')].map((c) => c.id)
     const convOfAds = new Map()
     for (const ext of res.byAd.keys()) {
       const c = adByExt.get(ext)?.converter_id
@@ -503,7 +503,8 @@ export default function SourcePage() {
         «В профиль» — сколько людей из воронки перешли в профиль Instagram вместо её кнопки; «н/д» — данных нет.
         «Таргет вкл. через профиль/сайт» — «Реклама → WhatsApp» плюс заявки профиля и сайта на WhatsApp Алматы, пришедшие
         после клика: по дням разница «переписки Meta − заявки хаба по объявлениям» за вычетом рекламных заявок без кода,
-        пропорционально заявкам профиля и сайта этого дня; на столько же уменьшены профиль и сайт. Квалы и продажи не переносятся.
+        сначала из профиля, из сайта — только если заявок профиля за день не хватило; на столько же они и уменьшены.
+        Квалы и продажи не переносятся.
       </p>
 
       {profileBlock && <ProfileVisits block={profileBlock} />}

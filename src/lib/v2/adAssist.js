@@ -4,7 +4,7 @@
 // по объявлению за день max(0, переписки Meta − лиды хаба с этим ad_id − вернувшиеся с рекламы).
 // Квалы и продажи — только по сделкам с ad_id. В итогах канала переносим из профиля и сайта столько же,
 // но только их заявки на номер WhatsApp Алматы (Директ не бывает перепиской WhatsApp-рекламы) и за вычетом
-// рекламных заявок без кода объявления (они уже в «Реклама → WhatsApp»): по дням, пропорционально заявкам дня.
+// рекламных заявок без кода объявления (они уже в «Реклама → WhatsApp»): по дням, сначала из профиля, потом из сайта.
 import { isUnique, inCohort } from './metrics'
 
 export const dayOf = (ts) => new Date(Date.parse(String(ts).replace(' ', 'T').replace(/\+00$/, 'Z')) + 5 * 3600e3).toISOString().slice(0, 10)
@@ -59,8 +59,9 @@ export function adAssist({ stats, deals, touches = [], eligible }) {
 }
 
 /**
- * Сколько вычесть из конвертеров профиля и сайта: по дням, пропорционально их заявкам дня
- * (наибольшие остатки), не больше их заявок. @returns Map converter_id → сколько вычесть
+ * Сколько вычесть из конвертеров профиля и сайта: по дням, по порядку ids (сначала профиль — по разбору
+ * 07–09.12 после клика приходят почти всегда через шапку профиля; сайт — только если профиля дня не хватило),
+ * не больше их заявок дня. @returns Map converter_id → сколько вычесть
  */
 export function splitAssist({ byDay, deals, ids }) {
   const per = new Map() // day → Map conv → leads
@@ -75,20 +76,13 @@ export function splitAssist({ byDay, deals, ids }) {
   for (const [day, a] of byDay) {
     const m = per.get(day)
     if (!m) continue
-    const sum = [...m.values()].reduce((x, y) => x + y, 0)
-    const take = Math.min(a, sum)
-    if (!take) continue
-    const parts = [...m].map(([id, n]) => ({ id, n, q: (take * n) / sum }))
-    for (const p of parts) p.k = Math.min(p.n, Math.floor(p.q))
-    let left = take - parts.reduce((x, p) => x + p.k, 0)
-    for (const p of [...parts].sort((x, y) => y.q - Math.floor(y.q) - (x.q - Math.floor(x.q)))) {
+    let left = a
+    for (const id of ids) {
       if (left <= 0) break
-      if (p.k < p.n) {
-        p.k++
-        left--
-      }
+      const k = Math.min(left, m.get(id) || 0)
+      if (k) out.set(id, (out.get(id) || 0) + k)
+      left -= k
     }
-    for (const p of parts) if (p.k) out.set(p.id, (out.get(p.id) || 0) + p.k)
   }
   return out
 }
