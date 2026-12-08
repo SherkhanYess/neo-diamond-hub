@@ -9,7 +9,7 @@ import CityFilter, { useCity } from '../v2/CityFilter'
 import CycleBlock, { useClosedSales } from '../v2/CycleBlock'
 import { loadAdEntities, loadMetaUi, loadAdTouches, loadConverterEntries, loadUtmRules } from '../../lib/v2/loaders'
 import { countedTouches } from '../../lib/v2/adTouches'
-import { adAssist, assistRule, splitAssist } from '../../lib/v2/adAssist'
+import { adAssist, assistRule, splitAssist, netAssistByDay } from '../../lib/v2/adAssist'
 import { getDisplaySettings } from '../../lib/api/settings'
 import KpiCards from '../v2/KpiCards'
 import { fmtValue } from '../v2/PlanFactTree'
@@ -356,7 +356,13 @@ export default function SourcePage() {
       if (c) convOfAds.set(c, (convOfAds.get(c) || 0) + 1)
     }
     const adsConv = [...convOfAds].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
-    return { ...res, minus: splitAssist({ byDay: res.byDay, deals, ids }), adsConv }
+    // Переносим только заявки на номер WhatsApp Алматы (Kelesu) и за вычетом рекламных заявок без кода.
+    const phone = metaUi.assist?.phone ?? '+77766708505'
+    const onPhone = deals.filter((x) => x.wa_phone === phone)
+    const net = netAssistByDay({ byDay: res.byDay, deals: onPhone, adsIds: adsConv ? [adsConv] : [] })
+    const minus = splitAssist({ byDay: net, deals: onPhone, ids })
+    const moved = [...minus.values()].reduce((a, v) => a + v, 0)
+    return { ...res, minus, moved, adsConv }
   }, [entities, metaUi.assist, d.adStats, deals, touches, converters])
 
   // Конвертеры с поправкой: профиль / сайт − пришедшие после клика, строка «Таргет вкл. через профиль/сайт».
@@ -372,8 +378,8 @@ export default function SourcePage() {
     for (const r of funnels.rows) {
       const minus = assist.minus.get(r.converter.id) || 0
       out.push(minus ? { ...withLeads(r, r.leads - minus), assistMinus: minus } : r)
-      if (assist.total && r.converter.id === assist.adsConv) {
-        out.push({ ...withLeads(r, r.leads + assist.total), converter: { id: 'assist', name: 'Таргет вкл. через профиль/сайт' }, assistRow: true })
+      if (assist.moved && r.converter.id === assist.adsConv) {
+        out.push({ ...withLeads(r, r.leads + assist.moved), converter: { id: 'assist', name: 'Таргет вкл. через профиль/сайт' }, assistRow: true })
       }
     }
     return out
@@ -456,7 +462,7 @@ export default function SourcePage() {
                     className="rep__lcol pft__name"
                     title={
                       r.assistRow
-                        ? `Реклама → WhatsApp + ${assist.total} написавших через профиль или сайт после клика (переписки Meta − лиды хаба по объявлению за день). Квалы и продажи — только по сделкам с объявлением`
+                        ? `Реклама → WhatsApp + ${assist.moved} заявок профиля и сайта на WhatsApp Алматы, пришедших после клика (по объявлениям разница «переписки Meta − заявки хаба» — ${assist.total}; остальное хаб видит как рекламу без кода объявления или без источника). Квалы и продажи — только по сделкам с объявлением`
                         : r.assistMinus
                           ? `Без ${r.assistMinus} пришедших после клика по рекламе — они в строке «Таргет вкл. через профиль/сайт»`
                           : ''
@@ -495,9 +501,9 @@ export default function SourcePage() {
         «Повторные» — клиент уже оставлял заявку раньше: в заявки и конверсии не входит, его продажа и выручка
         засчитываются. «Клики» — у профиля переходы в профиль Instagram, у рекламы клики по ссылке, у сайта сессии;
         «В профиль» — сколько людей из воронки перешли в профиль Instagram вместо её кнопки; «н/д» — данных нет.
-        «Таргет вкл. через профиль/сайт» — реклама WhatsApp Алматы плюс те, кто кликнул по объявлению, а написал позже через
-        профиль или сайт (переписки Meta − заявки хаба по объявлению за день); на столько же уменьшены профиль и сайт —
-        по дням, пропорционально их заявкам. Квалы и продажи не переносятся.
+        «Таргет вкл. через профиль/сайт» — «Реклама → WhatsApp» плюс заявки профиля и сайта на WhatsApp Алматы, пришедшие
+        после клика: по дням разница «переписки Meta − заявки хаба по объявлениям» за вычетом рекламных заявок без кода,
+        пропорционально заявкам профиля и сайта этого дня; на столько же уменьшены профиль и сайт. Квалы и продажи не переносятся.
       </p>
 
       {profileBlock && <ProfileVisits block={profileBlock} />}

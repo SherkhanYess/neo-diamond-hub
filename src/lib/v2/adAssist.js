@@ -2,8 +2,9 @@
 // не написал, а позже пришёл через профиль или сайт. Meta засчитывает переписку объявлению, хаб видит
 // профиль / сайт. Кто именно — Meta не отдаёт, поэтому сделки не перекрашиваем, считаем разницу:
 // по объявлению за день max(0, переписки Meta − лиды хаба с этим ad_id − вернувшиеся с рекламы).
-// Квалы и продажи — только по сделкам с ad_id. Профиль и сайт в итогах уменьшаем на ту же сумму:
-// по дням, пропорционально их заявкам этого дня (кто из них пришёл после клика — неизвестно).
+// Квалы и продажи — только по сделкам с ad_id. В итогах канала переносим из профиля и сайта столько же,
+// но только их заявки на номер WhatsApp Алматы (Директ не бывает перепиской WhatsApp-рекламы) и за вычетом
+// рекламных заявок без кода объявления (они уже в «Реклама → WhatsApp»): по дням, пропорционально заявкам дня.
 import { isUnique, inCohort } from './metrics'
 
 export const dayOf = (ts) => new Date(Date.parse(String(ts).replace(' ', 'T').replace(/\+00$/, 'Z')) + 5 * 3600e3).toISOString().slice(0, 10)
@@ -88,6 +89,21 @@ export function splitAssist({ byDay, deals, ids }) {
       }
     }
     for (const p of parts) if (p.k) out.set(p.id, (out.get(p.id) || 0) + p.k)
+  }
+  return out
+}
+
+/** Разница по дням за вычетом рекламных заявок без кода объявления (уже в «Реклама → WhatsApp»). */
+export function netAssistByDay({ byDay, deals, adsIds }) {
+  const adless = new Map()
+  for (const d of deals) {
+    if (d.ad_id || !isUnique(d) || !inCohort(d) || !adsIds.includes(d.converter_id)) continue
+    adless.set(dayOf(d.created_at), (adless.get(dayOf(d.created_at)) || 0) + 1)
+  }
+  const out = new Map()
+  for (const [day, a] of byDay) {
+    const n = Math.max(0, a - (adless.get(day) || 0))
+    if (n) out.set(day, n)
   }
   return out
 }

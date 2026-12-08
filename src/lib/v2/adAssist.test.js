@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { adAssist, splitAssist, assistRule, dayOf } from './adAssist'
+import { adAssist, splitAssist, assistRule, dayOf, netAssistByDay } from './adAssist'
 
 const stats = [
   { external_id: 'A', day: '2026-12-08', conversations: 5 },
@@ -58,5 +58,17 @@ describe('splitAssist', () => {
     const r = (n, day = '2026-12-08') => Object.fromEntries(splitAssist({ byDay: new Map([[day, n]]), deals: ds, ids: ['p', 's'] }))
     expect(r(9)).toEqual({ p: 3, s: 1 })
     expect(r(3, '2026-12-09')).toEqual({})
+  })
+})
+
+describe('netAssistByDay', () => {
+  it('минус рекламные заявки без кода объявления', () => {
+    const deals = [
+      { converter_id: 'ads', created_at: '2026-12-08T05:00:00Z' },
+      { converter_id: 'ads', ad_id: 'A', created_at: '2026-12-08T05:00:00Z' },
+      { converter_id: 'p', created_at: '2026-12-08T05:00:00Z' },
+    ]
+    const r = netAssistByDay({ byDay: new Map([['2026-12-08', 3], ['2026-12-09', 1]]), deals, adsIds: ['ads'] })
+    expect(Object.fromEntries(r)).toEqual({ '2026-12-08': 2, '2026-12-09': 1 })
   })
 })
