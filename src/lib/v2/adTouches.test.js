@@ -40,9 +40,9 @@ describe('countedTouches', () => {
 describe('touchesByAd', () => {
   it('складывает по объявлению', () => {
     const m = touchesByAd([
-      { ad_id: 'A', replied: true, dialog: true, qual: true, set: false, held: false },
+      { ad_id: 'A', replied: true, dialog: true, qual: true, qual_class: 'B', set: false, held: false },
       { ad_id: 'A', replied: false, dialog: false, qual: false, set: false, held: false },
     ])
-    expect(m.get('A')).toEqual({ returned: 2, replied: 1, dialogs: 1, quals: 1, set: 0, held: 0 })
+    expect(m.get('A')).toEqual({ returned: 2, replied: 1, dialogs: 1, quals: 1, quals_a: 0, quals_b: 1, set: 0, held: 0 })
   })
 })

@@ -391,6 +391,8 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
     crm_updated_at: iso(lead.updated_at),
     // Клик по рекламе WhatsApp (Kelesu) и номер, на который написали, — для Meta CAPI (0051).
     ctwa_clid,
+    // «Когда нужно» (обязательно на этапе «Квалифицирован») — класс квала А/Б в хабе (qualClass.js).
+    qual_when: fieldText(lead, F.qual_when ?? 420035),
     wa_phone: waPhoneOf(lead._embedded?.tags ?? []) ?? (ctwa_clid ? cfg.capi?.ctwa_default_phone ?? null : null),
   }
   const events = [...tl.first.entries()].map(([stage_id, v]) => ({ stage_id, entered_at: v.at }))

@@ -27,13 +27,16 @@ const CONVERTER_COLS = [
   { key: 'leads', label: 'Заявки', fmt: 'int', hint: 'Уникальные: первая заявка клиента' },
   { key: 'repeats', label: 'Повторные', fmt: 'int', hint: 'Клиент уже оставлял заявку раньше — не новая заявка, но продажа засчитывается' },
   { key: 'cr_lead_qual', label: 'Заявка → квал', fmt: 'pct' },
-  { key: 'quals', label: 'Квалы', fmt: 'int' },
+  { key: 'quals', label: 'Квалы', fmt: 'int', hint: 'Все квалы: А + Б (+ без указанного срока)' },
+  { key: 'quals_a', label: 'Квалы А', fmt: 'int', hint: 'Срок покупки до месяца (поле «Когда нужно»: срочно, 14 дней, месяц)' },
+  { key: 'quals_b', label: 'Квалы Б', fmt: 'int', hint: 'Срок покупки до 3 месяцев (поле «Когда нужно»: «В течение 3-х месяцев»)' },
   { key: 'held', label: 'Встречи', fmt: 'int' },
   { key: 'sales', label: 'Продажи', fmt: 'int' },
   { key: 'revenue', label: 'Выручка', fmt: 'money' },
   { key: 'budget', label: 'Вложения', fmt: 'money' },
   { key: 'cpl', label: 'Цена заявки', fmt: 'money' },
-  { key: 'cpq', label: 'Цена квала', fmt: 'money' },
+  { key: 'cpq', label: 'Цена квала', fmt: 'money', hint: 'Вложения ÷ все квалы (А + Б)' },
+  { key: 'cpq_a', label: 'Цена квала А', fmt: 'money', hint: 'Вложения ÷ квалы А' },
   { key: 'roas', label: 'ROAS', fmt: 'ratio1' },
   { key: 'ignore_share', label: 'Игнор', fmt: 'pct' },
 ]
@@ -56,8 +59,11 @@ const PERF_COLS = [
   { key: 'replied', label: 'Ответили', fmt: 'int', hint: 'Заявки, где клиент ответил хоть раз после нашего сообщения (автоответ тоже наш)' },
   { key: 'dialogs', label: 'Диалог 3+', fmt: 'int', hint: 'Клиент ответил 3+ раза: подряд идущие сообщения — один ответ, самое первое не считается (как в «Аналитике дохода»)' },
   { key: 'silent_share', label: '% игнора', fmt: 'pct', hint: '1 − диалог 3+ ÷ заявки — как «Процент игнора» в «Аналитике дохода»' },
-  { key: 'quals', label: 'Квалы', fmt: 'int' },
-  { key: 'cpq', label: 'Цена квала', fmt: 'money' },
+  { key: 'quals', label: 'Квалы', fmt: 'int', hint: 'Все квалы: А + Б (+ без указанного срока)' },
+  { key: 'quals_a', label: 'Квалы А', fmt: 'int', hint: 'Срок покупки до месяца (поле «Когда нужно»: срочно, 14 дней, месяц)' },
+  { key: 'quals_b', label: 'Квалы Б', fmt: 'int', hint: 'Срок покупки до 3 месяцев (поле «Когда нужно»: «В течение 3-х месяцев»)' },
+  { key: 'cpq', label: 'Цена квала', fmt: 'money', hint: 'Вложения ÷ все квалы (А + Б)' },
+  { key: 'cpq_a', label: 'Цена квала А', fmt: 'money', hint: 'Вложения ÷ квалы А' },
   { key: 'held', label: 'Встречи', fmt: 'int' },
   { key: 'sales', label: 'Продажи', fmt: 'int' },
   { key: 'revenue', label: 'Выручка', fmt: 'money' },
@@ -494,7 +500,7 @@ export default function SourcePage() {
                   <td />
                   {CONVERTER_COLS.map((c) => (
                     <td key={c.key} className="rep__num mono">
-                      {['leads', 'repeats', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', funnels.orphan[c.key]) : c.key === 'revenue' ? fmtValue('money', funnels.orphan.revenue) : ''}
+                      {['leads', 'repeats', 'quals', 'quals_a', 'quals_b', 'held', 'sales'].includes(c.key) ? fmtValue('int', funnels.orphan[c.key]) : c.key === 'revenue' ? fmtValue('money', funnels.orphan.revenue) : ''}
                     </td>
                   ))}
                 </tr>
@@ -600,7 +606,7 @@ export default function SourcePage() {
                   <td className="rep__lcol">Без объявления</td>
                   {PERF_COLS.map((c) => (
                     <td key={c.key} className="rep__num mono">
-                      {['leads', 'repeats', 'returned', 'replied', 'dialogs', 'quals', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
+                      {['leads', 'repeats', 'returned', 'replied', 'dialogs', 'quals', 'quals_a', 'quals_b', 'held', 'sales'].includes(c.key) ? fmtValue('int', perf.noAd[c.key]) : c.key === 'revenue' ? fmtValue('money', perf.noAd.revenue) : ''}
                     </td>
                   ))}
                 </tr>

@@ -1,3 +1,4 @@
+import { qualClass } from './qualClass.js'
 // Повторные клиенты с рекламы (владелец 09.12.2026): касание объявления у клиента, у которого уже
 // есть сделка, — лид этого объявления, как «начатая переписка» в Meta: засчитываем, только если
 // человек 7+ дней ничего не писал и ему не писали (prev_msg_at — последнее сообщение за 7 дней,
@@ -44,6 +45,7 @@ export function countedTouches(rows, { from, to }) {
       replied: before(r, r.reply_at),
       dialog: before(r, r.dialog_at),
       qual: before(r, r.qual_at),
+      qual_class: qualClass(r.qual_when),
       set: before(r, r.set_at),
       held: before(r, r.held_at),
     }))
@@ -53,11 +55,15 @@ export function countedTouches(rows, { from, to }) {
 export function touchesByAd(touches) {
   const m = new Map()
   for (const t of touches) {
-    const c = m.get(t.ad_id) ?? { returned: 0, replied: 0, dialogs: 0, quals: 0, set: 0, held: 0 }
+    const c = m.get(t.ad_id) ?? { returned: 0, replied: 0, dialogs: 0, quals: 0, quals_a: 0, quals_b: 0, set: 0, held: 0 }
     c.returned++
     if (t.replied) c.replied++
     if (t.dialog) c.dialogs++
-    if (t.qual) c.quals++
+    if (t.qual) {
+      c.quals++
+      if (t.qual_class === 'A') c.quals_a++
+      else if (t.qual_class === 'B') c.quals_b++
+    }
     if (t.set) c.set++
     if (t.held) c.held++
     m.set(t.ad_id, c)

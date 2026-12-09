@@ -225,3 +225,18 @@ describe('performanceTree: переписка и кабинеты', () => {
     expect(cabinets[1]).toMatchObject({ spend: 100, leads: 2, replied: 1, dialogs: 0, silent_share: 1 })
   })
 })
+
+describe('квалы А/Б в воронке', () => {
+  it('делит квалы по полю «Когда нужно»', async () => {
+    const { funnelOf } = await import('./marketing')
+    const st = { qual: 'q', set: 's', held: 'h' }
+    const reached = new Map([['1', new Set(['q'])], ['2', new Set(['q'])], ['3', new Set(['q'])]])
+    const base = { is_unique: true, created_at: '2026-12-05T00:00:00Z', in_cohort: true }
+    const f = funnelOf([
+      { ...base, id: '1', qual_when: 'В течений месяца (A)' },
+      { ...base, id: '2', qual_when: 'В течений 3-х месяцев (B)' },
+      { ...base, id: '3', qual_when: null },
+    ], reached, st)
+    expect([f.quals, f.quals_a, f.quals_b]).toEqual([3, 1, 1])
+  })
+})

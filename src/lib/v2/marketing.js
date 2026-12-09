@@ -1,6 +1,7 @@
 // Маркетинг: demand sources → converters → ad campaigns. Pure functions over
 // the same cohort/spend/plans as Коммерция.
 import { touchesByAd } from "./adTouches";
+import { qualClass } from "./qualClass.js";
 import {
   UNKNOWN,
   emptySums,
@@ -70,6 +71,8 @@ export function sourceCards({
 export function funnelOf(deals, reached, stages) {
   let leads = 0,
     quals = 0,
+    quals_a = 0,
+    quals_b = 0,
     set = 0,
     held = 0,
     sales = 0,
@@ -90,7 +93,13 @@ export function funnelOf(deals, reached, stages) {
       continue;
     }
     leads++;
-    if (r.has(stages.qual)) quals++;
+    if (r.has(stages.qual)) {
+      quals++;
+      // Класс квала — поле «Когда нужно» (qualClass.js): А до месяца, Б — до 3 месяцев.
+      const qc = qualClass(d.qual_when);
+      if (qc === "A") quals_a++;
+      else if (qc === "B") quals_b++;
+    }
     if (r.has(stages.set)) set++;
     if (r.has(stages.held)) held++;
     if (d.is_ignored) ignored++;
@@ -98,7 +107,7 @@ export function funnelOf(deals, reached, stages) {
     if (d.reply_at) replied++;
     if (d.dialog_at) dialogs++;
   }
-  return { leads, quals, set, held, sales, revenue, ignored, repeats, replied, dialogs };
+  return { leads, quals, quals_a, quals_b, set, held, sales, revenue, ignored, repeats, replied, dialogs };
 }
 
 const div = (a, b) => (b ? a / b : null);
@@ -148,6 +157,7 @@ export function converterFunnels({
       cr_held_sale: div(f.sales, f.held),
       cpl: budget == null ? null : div(budget, f.leads),
       cpq: budget == null ? null : div(budget, f.quals),
+      cpq_a: budget == null ? null : div(budget, f.quals_a),
       roas: budget ? div(f.revenue, budget) : null,
       ignore_share: div(f.ignored, f.leads),
     };
@@ -274,6 +284,8 @@ export function performanceTree({
               replied: f.replied + tc.replied,
               dialogs: f.dialogs + tc.dialogs,
               quals: f.quals + tc.quals,
+              quals_a: f.quals_a + (tc.quals_a || 0),
+              quals_b: f.quals_b + (tc.quals_b || 0),
               set: f.set + tc.set,
               held: f.held + tc.held,
             }
@@ -288,6 +300,8 @@ export function performanceTree({
           profile_visits: a.profile_visits + (k.profile_visits || 0),
           leads: a.leads + k.leads,
           quals: a.quals + k.quals,
+          quals_a: a.quals_a + (k.quals_a || 0),
+          quals_b: a.quals_b + (k.quals_b || 0),
           set: a.set + k.set,
           held: a.held + k.held,
           sales: a.sales + k.sales,
@@ -307,6 +321,8 @@ export function performanceTree({
           profile_visits: 0,
           leads: 0,
           quals: 0,
+          quals_a: 0,
+          quals_b: 0,
           set: 0,
           held: 0,
           sales: 0,
@@ -337,6 +353,7 @@ export function performanceTree({
       cr_click_lead: div(base.leads, base.clicks),
       cpl: div(base.spend, base.leads),
       cpq: div(base.spend, base.quals),
+      cpq_a: div(base.spend, base.quals_a),
       roas: base.spend ? div(base.revenue, base.spend) : null,
       ignore_share: div(base.ignored, base.leads),
       ...dialogRatios(base),
@@ -360,7 +377,7 @@ export function performanceTree({
     .map(([account_id, cs]) => {
       const sum = (f) => cs.reduce((a, c) => a + (c[f] || 0), 0);
       const b = Object.fromEntries(
-        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs", "returned", "conversations", "assist"].map((f) => [f, sum(f)]),
+        ["spend", "impressions", "clicks", "profile_visits", "leads", "quals", "quals_a", "quals_b", "set", "held", "sales", "revenue", "ignored", "repeats", "replied", "dialogs", "returned", "conversations", "assist"].map((f) => [f, sum(f)]),
       );
       return {
         account_id,
@@ -371,6 +388,7 @@ export function performanceTree({
         cr_click_lead: div(b.leads, b.clicks),
         cpl: div(b.spend, b.leads),
         cpq: div(b.spend, b.quals),
+        cpq_a: div(b.spend, b.quals_a),
         roas: b.spend ? div(b.revenue, b.spend) : null,
         ignore_share: div(b.ignored, b.leads),
         ...dialogRatios(b),
@@ -419,6 +437,8 @@ export function profileVisitsBlock({ total, rows, ownAds = 0 }) {
 const SUMMED = [
   "leads",
   "quals",
+  "quals_a",
+  "quals_b",
   "set",
   "held",
   "sales",
@@ -435,6 +455,7 @@ function withRatios(r) {
     cr_held_sale: div(r.sales, r.held),
     cpl: r.budget == null ? null : div(r.budget, r.leads),
     cpq: r.budget == null ? null : div(r.budget, r.quals),
+    cpq_a: r.budget == null ? null : div(r.budget, r.quals_a),
     roas: r.budget ? div(r.revenue, r.budget) : null,
     ignore_share: div(r.ignored, r.leads),
   };
