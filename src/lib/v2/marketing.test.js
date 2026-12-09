@@ -119,9 +119,33 @@ describe('статусы РК в Performance', () => {
   it('работающие — первыми, даже с меньшим расходом', () => {
     expect(t.campaigns.map((c) => c.entity.id)).toEqual(['on', 'off', 'idle'])
   })
-  it('отключённые без расхода и лидов — «без активности»', () => {
-    expect(t.campaigns.map((c) => c.idle)).toEqual([false, false, true])
-    expect(t.idle).toBe(1)
+  it('крутится только включённая кампания с включённым объявлением', () => {
+    expect(t.campaigns.map((c) => c.running)).toEqual([true, false, false])
+    expect(t.hidden).toBe(2)
+  })
+  it('включённая кампания без включённых объявлений и выключенная группа — скрыты', () => {
+    const e2 = [
+      { id: 'c1', level: 'campaign', parent_id: null, external_id: 'c1', status: 'ACTIVE' },
+      { id: 'g1', level: 'group', parent_id: 'c1', external_id: 'g1', status: 'ACTIVE' },
+      { id: 'a1', level: 'ad', parent_id: 'g1', external_id: 'a1', status: 'PAUSED' },
+      { id: 'c2', level: 'campaign', parent_id: null, external_id: 'c2', status: 'ACTIVE' },
+      { id: 'g2', level: 'group', parent_id: 'c2', external_id: 'g2', status: 'ACTIVE' },
+      { id: 'a2', level: 'ad', parent_id: 'g2', external_id: 'a2', status: 'ACTIVE' },
+      { id: 'g3', level: 'group', parent_id: 'c2', external_id: 'g3', status: 'PAUSED' },
+      { id: 'a3', level: 'ad', parent_id: 'g3', external_id: 'a3', status: 'ADSET_PAUSED' },
+    ]
+    const st = [
+      { ad_entity_id: 'a2', spend: 100, impressions: 0, clicks: 0 },
+      { ad_entity_id: 'a3', spend: 50, impressions: 0, clicks: 0 },
+    ]
+    const t2 = performanceTree({ entities: e2, stats: st, deals: [], events: [], stages })
+    const c1 = t2.campaigns.find((c) => c.entity.id === 'c1')
+    const c2 = t2.campaigns.find((c) => c.entity.id === 'c2')
+    expect(c1.running).toBe(false)
+    expect(c2.running).toBe(true)
+    expect(c2.hiddenKids).toBe(1)
+    expect(c2.children.find((g) => g.entity.id === 'g3').running).toBe(false)
+    expect(c2.spend).toBe(150)
   })
   it('коды Meta → работает / отключена / ошибка', () => {
     expect(adStatus('ACTIVE').key).toBe('active')

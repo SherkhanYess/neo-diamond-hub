@@ -326,13 +326,11 @@ export function performanceTree({
       entity: e,
       ...base,
       status,
-      // Отключена и за период ни расхода, ни обращений, ни продаж — прячем под «показать».
-      idle:
-        status.key === "off" &&
-        !base.spend &&
-        !base.leads &&
-        !(base.repeats || 0) &&
-        !base.sales,
+      // Крутится сейчас: сама включена и внутри есть хоть одно включённое объявление
+      // (статус объявления в Meta уже учитывает остановленные группу и кампанию).
+      // Остальное прячем под «показать выключенные»; суммы строк — по всем детям.
+      running: e.level === "ad" ? status.key !== "off" : status.key !== "off" && kids.some((k) => k.running),
+      hiddenKids: kids.filter((k) => !k.running).length,
       ctr: div(base.clicks, base.impressions),
       cpc: div(base.spend, base.clicks),
       cpm: base.impressions ? (base.spend / base.impressions) * 1000 : null,
@@ -389,7 +387,7 @@ export function performanceTree({
   return {
     campaigns,
     cabinets,
-    idle: campaigns.filter((c) => c.idle).length,
+    hidden: campaigns.filter((c) => !c.running).length,
     noAd: noAd.length ? funnelOf(noAd, reached, stages) : null,
   };
 }

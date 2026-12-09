@@ -83,11 +83,11 @@ function StatusDot({ status }) {
   return <span className={`perf__dot perf__dot--${status.key}`} title={`${status.label}${status.hint && status.hint !== status.label ? ` · ${status.hint}` : ''}`} />
 }
 
-function PerfRows({ nodes, depth, open, toggle, showIdle, onCreative }) {
+function PerfRows({ nodes, depth, open, toggle, showOff, onCreative }) {
   return nodes
-    .filter((n) => showIdle || !n.idle)
+    .filter((n) => showOff || n.running)
     .map((n) => {
-      const kids = n.children?.some((k) => showIdle || !k.idle)
+      const kids = n.children?.some((k) => showOff || k.running)
       const isOpen = open[n.entity.id] ?? (depth === 0 && n.status.key !== 'off')
       const isAd = n.entity.level === 'ad'
       return (
@@ -103,6 +103,11 @@ function PerfRows({ nodes, depth, open, toggle, showIdle, onCreative }) {
               {isAd && n.entity.thumbnail_url && <img className="perf__thumb" src={n.entity.thumbnail_url} alt="" loading="lazy" />}
               <span className={isAd ? 'perf__adname' : ''}>{n.entity.name.replace(/^v2demo · /, '')}</span>
               {isAd && n.low_data && <span className="perf__badge">мало данных</span>}
+              {!showOff && n.hiddenKids > 0 && (
+                <span className="perf__badge" title="Выключенные внутри скрыты, но их расход и обращения за период входят в цифры строки">
+                  +{n.hiddenKids} выкл.
+                </span>
+              )}
             </td>
             {PERF_COLS.map((c) => (
               <td key={c.key} className={`rep__num mono ${isAd && (c.key === 'roas' || c.key === 'sales' || c.key === 'revenue') ? 'perf__muted' : ''}`}>
@@ -110,7 +115,7 @@ function PerfRows({ nodes, depth, open, toggle, showIdle, onCreative }) {
               </td>
             ))}
           </tr>
-          {kids && isOpen && <PerfRows nodes={n.children} depth={depth + 1} open={open} toggle={toggle} showIdle={showIdle} onCreative={onCreative} />}
+          {kids && isOpen && <PerfRows nodes={n.children} depth={depth + 1} open={open} toggle={toggle} showOff={showOff} onCreative={onCreative} />}
         </Fragment>
       )
     })
@@ -247,7 +252,7 @@ export default function SourcePage() {
   const [open, setOpen] = useState({})
   const [showTaplink, setShowTaplink] = useState(false)
   const [deciding, setDeciding] = useState(false)
-  const [showIdle, setShowIdle] = useState(false)
+  const [showOff, setShowOff] = useState(false)
   const [creative, setCreative] = useState(null)
   const [metaUi, setMetaUi] = useState({ names: {}, assist: {} })
   const accNames = metaUi.names
@@ -529,14 +534,14 @@ export default function SourcePage() {
         {perf.campaigns.length > 0 && (
           <div className="perf__legend">
             <span>
-              <StatusDot status={{ key: 'active', label: 'Работает' }} /> работает <b className="mono">{perf.campaigns.filter((c) => c.status.key === 'active').length}</b>
+              <StatusDot status={{ key: 'active', label: 'Работает' }} /> крутится <b className="mono">{perf.campaigns.filter((c) => c.running).length}</b>
             </span>
             <span>
-              <StatusDot status={{ key: 'off', label: 'Отключена' }} /> отключена <b className="mono">{perf.campaigns.filter((c) => c.status.key === 'off').length}</b>
+              <StatusDot status={{ key: 'off', label: 'Отключена' }} /> выключена <b className="mono">{perf.hidden}</b>
             </span>
-            {perf.idle > 0 && (
-              <button className="crud__link" onClick={() => setShowIdle((v) => !v)}>
-                {showIdle ? 'Скрыть отключённые без расходов' : `Показать отключённые без расходов в периоде (${perf.idle})`}
+            {perf.hidden > 0 && (
+              <button className="crud__link" onClick={() => setShowOff((v) => !v)}>
+                {showOff ? 'Скрыть выключенные' : `Показать выключенные (${perf.hidden})`}
               </button>
             )}
           </div>
@@ -589,7 +594,7 @@ export default function SourcePage() {
               </tr>
             </thead>
             <tbody>
-              <PerfRows nodes={perf.campaigns} depth={0} open={open} toggle={toggle} showIdle={showIdle} onCreative={setCreative} />
+              <PerfRows nodes={perf.campaigns} depth={0} open={open} toggle={toggle} showOff={showOff} onCreative={setCreative} />
               {perf.noAd && (
                 <tr className="perf__noad">
                   <td className="rep__lcol">Без объявления</td>
@@ -607,8 +612,10 @@ export default function SourcePage() {
       <p className="v2__note">
         Бюджет по РК не планируется — им распоряжается performance, здесь только факт. Креативы оцениваются по цене
         квала, игнору и квалам; «Ответили», «Диалог 3+» и «% игнора» — по переписке amoCRM, как в «Аналитике дохода»; продажи и ROAS на уровне объявления — серым (решения — на уровне кампании и
-        группы). Меньше {minQuals} квалов — «мало данных». Сначала — работающие кампании, внутри — по расходу; статус
-        из Meta обновляется раз в час. Нажмите на объявление, чтобы посмотреть креатив.
+        группы). Меньше {minQuals} квалов — «мало данных». Показаны только кампании, группы и объявления, которые
+        крутятся сейчас (включены и внутри есть включённое объявление); выключенные — по кнопке «Показать выключенные»,
+        их расход за период всё равно входит в строку кампании («+N выкл.»). Внутри — по расходу; статус из Meta
+        обновляется раз в час. Нажмите на объявление, чтобы посмотреть креатив.
       </p>
 
       <CycleBlock
