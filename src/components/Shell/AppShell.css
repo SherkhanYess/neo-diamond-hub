@@ -63,3 +63,9 @@
     padding: var(--space-4) var(--space-3);
   }
 }
+
+/* Table header following the page scroll (lib/stickyHeads.js). */
+.is-head-floating > thead th,
+.is-head-floating > thead td {
+  box-shadow: inset 0 -1.5px 0 var(--paper-300), 0 6px 10px -8px rgba(11, 32, 64, 0.35);
+}
