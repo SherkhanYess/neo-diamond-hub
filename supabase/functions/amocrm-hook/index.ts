@@ -55,10 +55,8 @@ function amo(domain: string, token: string) {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
       })
-      if (res.status === 429) {
-        await sleep(1000 * (attempt + 1))
-        continue
-      }
+      // 429 — сразу стоп: повторы при превышении лимита и привели к блокировке 09.12.
+      if (res.status === 429) throw new Error(`amoCRM ${method} ${path}: 429 rate limited`)
       if (res.status === 204) return null
       if (!res.ok) throw new Error(`amoCRM ${method} ${path} ${res.status}: ${(await res.text()).slice(0, 200)}`)
       return await res.json()
@@ -97,6 +95,7 @@ export function addedLeads(form: URLSearchParams) {
   return [...new Set(out)]
 }
 
+const BURST = 20
 const DUP_REASON = 'Дубль'
 async function dupReason(call: ReturnType<typeof amo>, db: any) {
   const r = await call('GET', 'leads/loss_reasons')
@@ -113,6 +112,9 @@ async function dupReason(call: ReturnType<typeof amo>, db: any) {
 async function dedupLead(call: ReturnType<typeof amo>, db: any, leadId: number) {
   const { data: cfg } = await db.from('wazzup_dedup').select('enabled, seconds, loss_reason_id').eq('id', 1).maybeSingle()
   if (!cfg?.enabled) return { leadId, dedup: 'off' }
+  // Пачка (больше BURST новых сделок за 2 минуты) — переподключение WhatsApp, не заявки: amoCRM не трогаем.
+  const { data: recent } = await db.rpc('hook_burst', { p_lead: leadId })
+  if (Number(recent) > BURST) return { leadId, dedup: 'burst', recent }
   // Вторая сделка пары появляется до порога позже первой — ждём её.
   await sleep((Number(cfg.seconds) + 5) * 1000)
   const lead = await call('GET', `leads/${leadId}?with=contacts,source`)
