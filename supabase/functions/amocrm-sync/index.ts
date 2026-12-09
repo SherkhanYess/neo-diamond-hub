@@ -1007,6 +1007,14 @@ Deno.serve(async (req) => {
     } catch (e) {
       Object.assign(stats, { dialogs_error: (e as Error).message.slice(0, 200) })
     }
+    // Скорость первого ответа (0059): рабочее окно 10–21 Алматы, автоответ Wazzup — отдельно.
+    try {
+      const { data: fr, error: fErr } = await db.rpc('refresh_first_response', { p_since: new Date(Date.now() - 86400e3).toISOString() })
+      if (fErr) throw new Error(fErr.message)
+      Object.assign(stats, { first_response: fr })
+    } catch (e) {
+      Object.assign(stats, { first_response_error: (e as Error).message.slice(0, 200) })
+    }
     // WhatsApp Астаны из Cloud API → сделки (0055). Ошибка здесь не роняет синхронизацию.
     try {
       const wa = await matchWaInbound(db, get, cfg)

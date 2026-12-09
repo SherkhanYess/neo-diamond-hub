@@ -12,6 +12,7 @@ import PulseTable from '../v2/PulseTable'
 import { funnelRows } from '../../lib/v2/pulse'
 import FunnelView from '../Reports/FunnelView'
 import EmptyState from '../common/EmptyState'
+import FirstResponseBlock from './FirstResponseBlock'
 import '../v2/v2.css'
 import './Sales.css'
 
@@ -129,6 +130,8 @@ export default function SalesDeptPage() {
 
           <h3 className="src__section">Общая аналитика</h3>
           <KpiCards items={kpis} pace={pace} />
+
+          <FirstResponseBlock deals={d.deals} people={d.people} converters={d.byId.converters} />
 
           {gapLines.length > 0 && (
             <div className="v2__banner">

@@ -18,7 +18,7 @@ export const SALES_METRICS = {
   cr_qual_set: { label: 'Квал → назначена', fmt: 'pct' },
   cr_set_held: { label: 'Назначена → состоялась', fmt: 'pct' },
   cr_held_sale: { label: 'Встреча → продажа', fmt: 'pct' },
-  first_response: { label: 'Первый ответ, мин', fmt: 'int', lowerBetter: true, hint: 'Медиана минут до первого ответа' },
+  first_response: { label: 'Первый ответ, мин', fmt: 'num1', lowerBetter: true, hint: 'Медиана минут до первого ответа' },
 }
 
 export const UNIT_KINDS = {
@@ -79,7 +79,9 @@ export function counts(deals, reached, stages) {
         c.revenue += Number(d.revenue) || 0
       }
     }
-    if (d.first_response_minutes != null) c.responses.push(d.first_response_minutes)
+    // Минуты до первого ответа человека (0059: рабочее окно, без автоответа бота).
+    if (d.first_response_sec != null) c.responses.push(d.first_response_sec / 60)
+    else if (d.first_response_minutes != null) c.responses.push(d.first_response_minutes)
   }
   return c
 }
