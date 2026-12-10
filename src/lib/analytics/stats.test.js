@@ -27,8 +27,7 @@ describe('buildStats', () => {
         { section: 'новые клиенты', parent: 'кол-во заявок', match: 'Инстаграм', byDay: day('2026-11-01', 30, 999) },
         { section: 'новые клиенты', parent: null, match: 'кол-во состоявшихся диалогов', byDay: day('2026-11-01', 30, 4) },
         { section: 'новые клиенты', parent: null, match: 'кол-во бюджета', byDay: day('2026-11-01', 30, 1000) },
-        { section: 'новые клиенты', parent: null, match: 'сумма факт оплат', byDay: day('2026-11-01', 30, 5) },
-        { section: 'производство', parent: null, match: 'сумма доплат', byDay: { ...day('2026-11-01', 29, 1), '2026-11-30': null } },
+        { section: 'итого', parent: null, match: 'сумма факт', byDay: { ...day('2026-11-01', 29, 6), '2026-11-30': null } },
       ],
     },
   ]
@@ -39,7 +38,7 @@ describe('buildStats', () => {
     expect(card('new', 'Заявки').values).toEqual([70, 70, null])
     expect(card('new', 'Бюджет').values).toEqual([7000, 7000, null])
   })
-  it('итого складывает строки разделов', () => {
+  it('деньги от клиентов — строка ИТОГО «сумма факт»', () => {
     expect(card('total', 'Деньги от клиентов').values).toEqual([42, 42, null])
   })
   it('связи карточек', () => {

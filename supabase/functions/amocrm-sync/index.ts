@@ -393,6 +393,8 @@ export function mapLead(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
     ctwa_clid,
     // «Когда нужно» (обязательно на этапе «Квалифицирован») — класс квала А/Б в хабе (qualClass.js).
     qual_when: fieldText(lead, F.qual_when ?? 420035),
+    // «Сумма предоплаты» (428783) — «сумма факт оплат» новых клиентов в «Аналитике дохода» (владелец 10.12).
+    prepay: (() => { const v = Number(String(fieldText(lead, F.prepay ?? 428783) ?? '').replace(/[^\d.,-]/g, '').replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null })(),
     wa_phone: waPhoneOf(lead._embedded?.tags ?? []) ?? (ctwa_clid ? cfg.capi?.ctwa_default_phone ?? null : null),
   }
   const events = [...tl.first.entries()].map(([stage_id, v]) => ({ stage_id, entered_at: v.at }))

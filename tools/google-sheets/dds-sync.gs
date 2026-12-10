@@ -599,7 +599,9 @@ function syncAnalytics() {
         }
         if (calcRows.has(r)) continue // расчётная строка — формула листа, ниже
         const f = formulas[r - 1]
-        const days = m.days.map((d, i) => (f[i + 1] ? f[i + 1] : x.byDay[d] == null ? '' : x.byDay[d]))
+        // ИТОГО «сумма факт» раньше была формулой — теперь число хаба поверх старых формул.
+        const own = x.section === 'итого'
+        const days = m.days.map((d, i) => (f[i + 1] && !own ? f[i + 1] : x.byDay[d] == null ? '' : x.byDay[d]))
         sh.getRange(r, b.col + 1, 1, n).setValues([days])
         sh.getRange(r, b.col).setFormulaR1C1(`=SUM(R${r}C${b.col + 1}:R${r}C${b.col + n})`)
         sh.getRange(r, b.col, 1, width).setNumberFormat(FMT[x.kind] || '0')
@@ -674,9 +676,7 @@ function anCalc(R) {
   // ИТОГО «кол-во продаж» = продажи новых + постоянных.
   const total = R('итого', 'кол-во продаж')
   rows.push([total, add([R(N, 'кол-во продаж - новые'), R(O, 'кол-во продаж - постоянные')]), 'count', 'итого / кол-во продаж'])
-  // ИТОГО «сумма факт» (владелец 27.11: «сумму продаж надо указывать, не факт») = продажи новых + постоянных.
-  // Деньги по дате оплаты — строки «сумма факт оплат - деньги» в разделах (из хаба, = выручка ФП).
-  rows.push([R('итого', 'сумма факт'), add([R(N, 'сумма продаж'), R(O, 'сумма продаж')]), 'money', 'итого / сумма факт'])
+  // ИТОГО «сумма факт» (владелец 10.12) — все деньги клиентов в Adesk за день, пишет хаб, формулы нет.
   return rows
 }
 

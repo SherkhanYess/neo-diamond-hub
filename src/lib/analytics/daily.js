@@ -8,10 +8,10 @@
 // (DIALOG_REPLIES, dialogOf.replies), считается в день заявки — только заявки этого месяца; процент
 // игнора — формула листа 1 − диалоги / заявки (всё, что не состоявшийся диалог, — игнор);
 // исходящий диалог (постоянные) — первыми написали мы (first_out раньше первого входящего).
-// Деньги от клиентов по дню оплаты (владелец 27.11) делятся на две строки, вместе = выручка ФП:
-//   «сумма факт оплат» — первый платёж по заказу Adesk, продажа из наличия, платёж без заказа, минус эквайринг;
-//   «сумма доплат» (производство) — второй и следующие платежи по тому же заказу (paidSplit).
-// Постоянных в оплатах пока не отличить (нет связки Adesk ↔ amoCRM) — всё в новых, у постоянных 0.
+// Деньги (владелец 10.12): ИТОГО «сумма факт» — все поступления клиентов в Adesk за день одной суммой
+// (выручка ФП: по дате оплаты, минус эквайринг), без деления на оплаты и доплаты.
+// «Сумма факт оплат» новых клиентов — поле amo «Сумма предоплаты» в день продажи.
+// «Сумма доплат» (производство) отдельно не ведут — хаб её не пишет.
 // Не считаем (ведутся в листе вручную): заявки «ТикТок эфиры», бюджет 2ГИС и «Без источника»,
 // база постоянных клиентов, маржа, производство.
 
@@ -74,30 +74,14 @@ export function monthDays(month) {
 
 /**
  * @param month 'YYYY-MM'; today 'YYYY-MM-DD' (дни после него — пустые)
- * @param deals [{ id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, demand_source_id, converter_id }]
+ * @param deals [{ id, crm_id, is_repeat, is_ignored, is_unique, created_at, sale_at, revenue, prepay, demand_source_id, converter_id }]
+ * @param paid Map день → деньги клиентов в Adesk (выручка ФП) — ИТОГО «сумма факт»
  * @param events [{ deal_id, stage_id, entered_at }]; stages { qual, set, held }
  * @param spend [{ day, amount, demand_source_id, converter_id }] — кабинет и ручные записи
  * @param dialogs [{ lead_id, first_in, first_out, reply_at }]
  * @param groups { instagram, gis, none } — id источников; { site: [id], wa: [id], profile: [id] } — конвертеры Instagram
  * @returns { month, title, days, rows: [{ section, parent, match, kind, total, byDay }] }
  */
-/**
- * Деньги дня → { paid, extra }: факт оплат и доплаты.
- * @param ops   операции выручки дня (revenueOf(...).ops: транзакция Adesk и part; part < 0 — эквайринг)
- * @param firstTx Map проект → id первого платежа клиента по нему (за всю историю)
- */
-export function paidSplit(ops, firstTx) {
-  let paid = 0
-  let extra = 0
-  for (const o of ops) {
-    const v = Number(o.part) || 0
-    const later = v > 0 && o.project_type === 'deal' && o.project_id && firstTx.has(Number(o.project_id)) && firstTx.get(Number(o.project_id)) !== o.id
-    if (later) extra += v
-    else paid += v
-  }
-  return { paid: Math.round(paid * 100) / 100, extra: Math.round(extra * 100) / 100 }
-}
-
 /** Кто заявка: новый клиент, без двойников; диалоги сделок — по crm_id. Общие для листа и когорт. */
 export function leadRules(dialogs, groups) {
   const dialogOf = new Map(dialogs.map((x) => [String(x.lead_id), x]))
@@ -109,7 +93,7 @@ export function leadRules(dialogs, groups) {
   return { dialogOf, isNew, sourceless, isLead }
 }
 
-export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map(), extra = new Map() }) {
+export function buildDaily({ month, today, deals, events, stages, spend, dialogs, groups, paid = new Map() }) {
   const days = monthDays(month)
   const live = new Set(days.filter((d) => d <= today))
   const inMonth = (d) => d && d.slice(0, 7) === month && live.has(d)
@@ -167,7 +151,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   }
 
   // Этапы, продажи, диалоги
-  const funnel = () => ({ dialogs: counter(), out: counter(), qual: counter(), set: counter(), held: counter(), sales: counter(), revenue: counter() })
+  const funnel = () => ({ dialogs: counter(), out: counter(), qual: counter(), set: counter(), held: counter(), sales: counter(), revenue: counter(), prepay: counter() })
   const N = funnel()
   const P = funnel()
   for (const e of events) {
@@ -185,6 +169,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
     if (d.sale_at) {
       add(F.sales, day(d.sale_at))
       add(F.revenue, day(d.sale_at), Number(d.revenue) || 0)
+      add(F.prepay, day(d.sale_at), Number(d.prepay) || 0)
     }
     if (!d.is_repeat && !isLead(d)) continue
     const g = dialogOf.get(String(d.crm_id))
@@ -234,9 +219,7 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   row(NEW, null, 'кол-во продаж - новые клиенты', 'count', N.sales)
   ratio(NEW, null, 'средний чек', 'money', N.revenue, N.sales)
   row(NEW, null, 'сумма продаж', 'money', N.revenue)
-  const paidNew = counter()
-  for (const [d, v] of paid) add(paidNew, d, v)
-  row(NEW, null, 'сумма факт оплат', 'money', paidNew)
+  row(NEW, null, 'сумма факт оплат', 'money', N.prepay)
   row(OLD, null, 'кол-во исходящих диалогов', 'count', P.out)
   ratio(OLD, null, 'конверсия из исходящего в состоявшийся диалог', 'pct', P.dialogs, P.out)
   row(OLD, null, 'кол-во состоявшихся диалогов', 'count', P.dialogs)
@@ -247,8 +230,8 @@ export function buildDaily({ month, today, deals, events, stages, spend, dialogs
   ratio(OLD, null, 'средний чек', 'money', P.revenue, P.sales)
   row(OLD, null, 'сумма продаж', 'money', P.revenue)
   row(OLD, null, 'сумма факт оплат', 'money', counter())
-  const extraDays = counter()
-  for (const [d, v] of extra) add(extraDays, d, v)
-  row('производство', null, 'сумма доплат', 'money', extraDays)
+  const cash = counter()
+  for (const [d, v] of paid) add(cash, d, v)
+  row('итого', null, 'сумма факт', 'money', cash)
   return { month, title: MONTHS[Number(month.slice(5, 7)) - 1], days, rows }
 }
