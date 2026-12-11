@@ -13,9 +13,17 @@ export const SKEW_SEC = 60
 
 const SHOWROOMS = { 'Алматы': 'almaty', 'Астана': 'astana', almaty: 'almaty', astana: 'astana' }
 
-/** Шоурум по номеру WhatsApp, на который пришло сообщение: Kelesu — Алматы, Wazzup — Астана. */
+/** Номера WhatsApp шоурумов (без «+»). */
+export const SHOWROOM_NUMBERS = { '77766708505': 'almaty', '77776908505': 'astana' }
+
+/**
+ * Шоурум по каналу, на который пришло сообщение: Polygram (polygram.wa.<номер>) — по номеру;
+ * Kelesu (до 11.12.2026) — Алматы; Wazzup — Астана.
+ */
 export function showroomOf(origin) {
   const o = String(origin ?? '')
+  const pg = o.match(/^polygram\.wa\.(\d+)/)
+  if (pg) return SHOWROOM_NUMBERS[pg[1]] ?? null
   if (o.startsWith('kz.api.kelesu')) return 'almaty'
   if (o.startsWith('com.wazzup24')) return 'astana'
   return null

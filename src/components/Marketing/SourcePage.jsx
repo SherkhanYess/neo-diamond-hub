@@ -368,7 +368,7 @@ export default function SourcePage() {
       if (c) convOfAds.set(c, (convOfAds.get(c) || 0) + 1)
     }
     const adsConv = [...convOfAds].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
-    // Переносим только заявки на номер WhatsApp Алматы (Kelesu) и за вычетом рекламных заявок без кода.
+    // Переносим только заявки на номер WhatsApp Алматы (Polygram, до 11.12.2026 Kelesu) и за вычетом рекламных заявок без кода.
     const phone = metaUi.assist?.phone ?? '+77766708505'
     const onPhone = deals.filter((x) => x.wa_phone === phone)
     const net = netAssistByDay({ byDay: res.byDay, deals: onPhone, adsIds: adsConv ? [adsConv] : [] })

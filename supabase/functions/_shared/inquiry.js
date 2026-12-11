@@ -6,7 +6,8 @@
 // общее правило хаба (resolve_utm). Полный текст нигде не хранится.
 //
 // Порядок правил — от самого точного признака к общему:
-//   1. ad_id от Kelesu («📢 Лид с рекламы … ad_id: 1202…») → Реклама → WhatsApp
+//   1. ad_id от Kelesu («📢 Лид с рекламы … ad_id: 1202…»; до 11.12.2026) или от хаба по вебхуку Polygram
+//      («Реклама WhatsApp (Polygram) · ad_id: 1202…», analytics/polygram.js) → Реклама → WhatsApp
 //   2. код сайта taena v2            [T·ib-ОБ·g], [T·ia:7fq2m-ПР·m]
 //   3. код профиля                   [T·ib], [N·is]
 //   4. старый код сайта taena        [К-ПР·vitrina], [П-ОБ]
@@ -71,7 +72,7 @@ export function adShort(adId) {
 /** Канал по origin сообщения amoCRM. */
 export function channelOf(origin) {
   const o = String(origin ?? '')
-  if (o.startsWith('instagram')) return 'direct'
+  if (o.startsWith('instagram') || o.startsWith('polygram.instagram')) return 'direct'
   if (o) return 'whatsapp'
   return null
 }

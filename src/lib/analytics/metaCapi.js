@@ -27,7 +27,7 @@ export function dialogStageRow(deal, messages) {
   return { crm_id: String(deal.crm_id), ctwa_clid: deal.ctwa_clid, wa_phone: deal.wa_phone, revenue: null, stage: CAPI_DIALOG_STAGE, entered_at: d.dialog_at }
 }
 
-// Номер WhatsApp сделки — по тегу Kelesu («+77766708505»). Без тега номера не шлём:
+// Номер WhatsApp сделки — по тегу номера («+77766708505»: ставил Kelesu, с 12.12.2026 — хаб по Polygram). Без тега не шлём:
 // не знаем, к какому WABA относится клик.
 export function waPhoneOf(tags = []) {
   for (const x of tags) {

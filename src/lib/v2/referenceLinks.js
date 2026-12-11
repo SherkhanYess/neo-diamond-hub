@@ -72,7 +72,7 @@ export function profileLinks() {
 
 /** Расшифровка того, что вебхук оставляет в поле «Код обращения». */
 export const CODE_LEGEND = [
-  { code: '[ad·1202…]', meaning: 'Реклама сразу в WhatsApp (номер объявления от Kelesu)', result: 'Instagram → Реклама → WhatsApp' },
+  { code: '[ad·1202…]', meaning: 'Реклама сразу в WhatsApp (номер объявления из Polygram; до 11.12.2026 — от Kelesu)', result: 'Instagram → Реклама → WhatsApp' },
   { code: '[T·ia:51l97-ПР·m]', meaning: 'Сайт taena: вход · объявление (5 знаков) · тип · страница', result: 'Источник по входу → Сайт-каталог' },
   { code: '[N·ib] / [T·is]', meaning: 'Ссылка из профиля сразу в чат', result: 'Instagram → Профиль (bio, сторис)' },
   { code: '[К-ПР·…] / [П-ОБ]', meaning: 'Старый код сайта taena', result: 'Instagram / без источника → Сайт-каталог' },
