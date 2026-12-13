@@ -39,8 +39,20 @@ Deno.serve(async (req) => {
   }
   const type = req.headers.get('x-polygram-event') ?? payload?.type ?? ''
   const rows = hookRows(type, payload?.data ?? payload)
-  if (!rows) return new Response('ok')
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  if (!rows) {
+    // Теги (этапы Polygram), звонки и прочее — сырым событием в pg_events (0063), без имени и телефона.
+    const p = payload?.data ?? payload
+    const id = req.headers.get('x-polygram-event-id') ?? p?.id
+    if (!id || !type) return new Response('ok')
+    const { contact: _c, ...rest } = p ?? {}
+    const { error } = await db.from('pg_events').upsert(
+      { id, type, occurred_at: p?.occurred_at ?? null, conversation_id: p?.conversation_id ?? null, contact_id: p?.contact_id ?? p?.contact?.id ?? null, payload: rest },
+      { onConflict: 'id', ignoreDuplicates: true },
+    )
+    if (error) return new Response(`db: ${error.message}`, { status: 500 })
+    return new Response('ok')
+  }
   if (rows.conversation) {
     const c = rows.conversation
     // Диалог мог прийти раньше сообщением (строка без рекламы) — дописываем рекламу и первый текст.

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   channelNumber, phoneTag, originOf, convIdOfNote, hookRows, apiMessageRow, pickConvLead, convPlan, ignoredPolygramLead, FIELDS,
+  hubLeadDue, pickPhoneContact, hubContactPayload, hubLeadPayload, hubLeadNote,
 } from './polygram.js'
 import { parseInquiry, attributable, channelOf } from '../../../supabase/functions/_shared/inquiry.js'
 import { showroomOf } from '../../../supabase/functions/_shared/siteClick.js'
@@ -100,5 +101,62 @@ describe('сделки Polygram по Директу и Telegram не счита�
     expect(ignoredPolygramLead('Обращение: Danelya Sales (Telegram)')).toBe(true)
     expect(ignoredPolygramLead('Обращение: Таке (WhatsApp)')).toBe(false)
     expect(ignoredPolygramLead('Сделка #1')).toBe(false)
+  })
+})
+
+describe('hubLeadDue', () => {
+  const now = Date.parse('2026-12-13T10:00:00Z')
+  const base = { channel_type: 'WHATSAPP', started_by: 'customer', ad_id: '1202', first_message_at: '2026-12-13T09:30:00Z' }
+  it('рекламное обращение без сделки через 15 мин → create', () => {
+    expect(hubLeadDue({ conv: base, hit: null, now, mode: 'ads' })).toBe('create')
+  })
+  it('раньше 15 мин → wait', () => {
+    expect(hubLeadDue({ conv: { ...base, first_message_at: '2026-12-13T09:50:00Z' }, hit: null, now, mode: 'ads' })).toBe('wait')
+  })
+  it('повторный клиент: только закрытые сделки → create', () => {
+    expect(hubLeadDue({ conv: base, hit: { lead_id: 1, how: 'last' }, now, mode: 'ads' })).toBe('create')
+  })
+  it('есть открытая или своя сделка → no', () => {
+    for (const how of ['note', 'created', 'open']) expect(hubLeadDue({ conv: base, hit: { lead_id: 1, how }, now, mode: 'ads' })).toBe('no')
+  })
+  it('без рекламы в режиме ads → no; в режиме all — только если сделок нет совсем', () => {
+    const c = { ...base, ad_id: null }
+    expect(hubLeadDue({ conv: c, hit: null, now, mode: 'ads' })).toBe('no')
+    expect(hubLeadDue({ conv: c, hit: null, now, mode: 'all' })).toBe('create')
+    expect(hubLeadDue({ conv: c, hit: { lead_id: 1, how: 'last' }, now, mode: 'all' })).toBe('no')
+  })
+  it('только click_id тоже реклама', () => {
+    expect(hubLeadDue({ conv: { ...base, ad_id: null, click_id: 'Af1' }, hit: null, now, mode: 'ads' })).toBe('create')
+  })
+  it('выключено, не WhatsApp, начали мы → no', () => {
+    expect(hubLeadDue({ conv: base, hit: null, now, mode: undefined })).toBe('no')
+    expect(hubLeadDue({ conv: { ...base, channel_type: 'INSTAGRAM' }, hit: null, now, mode: 'ads' })).toBe('no')
+    expect(hubLeadDue({ conv: { ...base, started_by: 'business' }, hit: null, now, mode: 'ads' })).toBe('no')
+  })
+})
+
+describe('сделка от хаба', () => {
+  it('pickPhoneContact: по последним 10 цифрам поля PHONE', () => {
+    const cs = [
+      { id: 5, custom_fields_values: [{ field_code: 'PHONE', values: [{ value: '+7 701 111 22 33' }] }] },
+      { id: 7, custom_fields_values: [{ field_code: 'PHONE', values: [{ value: '87012582928' }] }] },
+    ]
+    expect(pickPhoneContact(cs, '77012582928')).toBe(7)
+    expect(pickPhoneContact(cs, '77000000000')).toBe(null)
+  })
+  it('payload: имя, этап, контакт, тег номера; без имени — номер', () => {
+    const p = hubLeadPayload({ name: 'Айгерим', phone: '77012582928', contactId: '7', channelName: 'WhatsApp: +7 776 670 8505' })
+    expect(p).toEqual({
+      name: 'Обращение: Айгерим (WhatsApp)', pipeline_id: 9907362, status_id: 86428934,
+      _embedded: { contacts: [{ id: 7 }], tags: [{ name: '+77766708505' }] },
+    })
+    expect(hubContactPayload('', '77012582928').name).toBe('+77012582928')
+    expect(hubContactPayload('💍✨', '77012582928').name).toBe('+77012582928')
+    expect(hubLeadPayload({ name: 'Дина 💎 Ким', phone: '7701', contactId: 1 }).name).toBe('Обращение: Дина Ким (WhatsApp)')
+    expect(hubContactPayload(' Дина ', '77012582928').custom_fields_values[0].values[0].value).toBe('+77012582928')
+  })
+  it('примечание читается convIdOfNote и не попадает под ignoredPolygramLead', () => {
+    expect(convIdOfNote(hubLeadNote('cmxla8f8k00p5b132r9vu4a8a', '1202'))).toBe('cmxla8f8k00p5b132r9vu4a8a')
+    expect(ignoredPolygramLead('Обращение: Айгерим (WhatsApp)')).toBe(false)
   })
 })

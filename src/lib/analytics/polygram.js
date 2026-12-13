@@ -169,3 +169,80 @@ export function convPlan(lead, conv, parse, attributable) {
 export function ignoredPolygramLead(name) {
   return /^Обращение: .*\((Instagram|Telegram|TikTok)\)\s*$/.test(String(name ?? ''))
 }
+
+// ── Сделку создаёт хаб (владелец 13.12.2026) ─────────────────────────────────────────────────────
+// Polygram создаёт сделку только новому клиенту и только пока жива его связка с amoCRM. Повторный
+// клиент по рекламе и все обращения во время сбоя связки (13.12 03:11 доступ к amo отозван) остаются
+// без сделки — тогда реклама не считается, а CAPI «Диалог 3+» не уходит. Как было при Kelesu, у такого
+// рекламного обращения должна быть своя открытая сделка: если её нет через HUB_LEAD_AFTER_MS, хаб
+// создаёт её сам (Первичная → «Новая заявка»), дальше поля пишутся обычным convPlan.
+
+/** Сколько ждём сделку от Polygram, прежде чем создать её самим. */
+export const HUB_LEAD_AFTER_MS = 15 * 60e3
+export const HUB_PIPELINE = 9907362 // Первичная продажа
+export const HUB_STATUS = 86428934 // Новая заявка
+
+/**
+ * Нужна ли сделка от хаба.
+ * mode: 'ads' — только рекламные обращения (есть ad_id или click_id); 'all' — ещё и любой новый клиент,
+ * у которого в amo нет ни одной сделки; иначе выключено.
+ * hit — результат pickConvLead: null (сделок нет) или how='last' (только закрытые) → своей открытой нет.
+ * @returns {'no'|'wait'|'create'}
+ */
+export function hubLeadDue({ conv, hit, now, mode }) {
+  if (mode !== 'ads' && mode !== 'all') return 'no'
+  if (String(conv?.channel_type ?? '').toUpperCase() !== 'WHATSAPP') return 'no'
+  if (conv.started_by !== 'customer') return 'no'
+  const noLead = !hit
+  const closedOnly = hit?.how === 'last'
+  if (!noLead && !closedOnly) return 'no'
+  const ad = !!(conv.ad_id || conv.click_id)
+  if (!ad && !(mode === 'all' && noLead)) return 'no'
+  const t = Date.parse(conv.first_message_at ?? conv.received_at)
+  if (!Number.isFinite(t)) return 'wait'
+  return now - t >= HUB_LEAD_AFTER_MS ? 'create' : 'wait'
+}
+
+const last10 = (s) => digits(s).slice(-10)
+
+/** Контакт amo с этим телефоном (поле PHONE, сравнение по последним 10 цифрам). */
+export function pickPhoneContact(contacts, phone) {
+  const p = last10(phone)
+  if (p.length < 10) return null
+  const hit = (contacts ?? []).find((c) =>
+    (c.custom_fields_values ?? []).some((f) => f.field_code === 'PHONE' && (f.values ?? []).some((v) => last10(v.value) === p))
+  )
+  return hit ? Number(hit.id) : null
+}
+
+// amoCRM обрезает название на эмодзи (символы вне BMP) — убираем их и невидимые знаки.
+const cleanName = (name, phone) =>
+  String(name ?? '').replace(/[\u{10000}-\u{10FFFF}\u2600-\u27BF\u200B-\u200F\u2060-\u206F\uFE0F]/gu, '').replace(/\s+/g, ' ').trim() || `+${digits(phone)}`
+
+/** Новый контакт amo: имя из Polygram (или номер) и телефон. */
+export function hubContactPayload(name, phone) {
+  return {
+    name: cleanName(name, phone),
+    custom_fields_values: [{ field_code: 'PHONE', values: [{ value: `+${digits(phone)}`, enum_code: 'WORK' }] }],
+  }
+}
+
+/** Сделка от хаба — названа как у Polygram, тег номера сразу. */
+export function hubLeadPayload({ name, phone, contactId, channelName, status = HUB_STATUS }) {
+  const tag = phoneTag(channelName)
+  return {
+    name: `Обращение: ${cleanName(name, phone)} (WhatsApp)`,
+    pipeline_id: HUB_PIPELINE,
+    status_id: status,
+    _embedded: { contacts: [{ id: Number(contactId) }], ...(tag ? { tags: [{ name: tag }] } : {}) },
+  }
+}
+
+/** Примечание: та же ссылка, что ставит Polygram (её понимает convIdOfNote), и почему сделку создал хаб. */
+export function hubLeadNote(convId, adId) {
+  return [
+    `Сделку создал инфоцентр: Polygram её не создал (повторный клиент или сбой связки Polygram → amoCRM).`,
+    adId ? `Обращение из рекламы, ID объявления: ${adId}.` : null,
+    `Диалог в Polygram: https://polygram.chat/inbox?conversation=${convId}`,
+  ].filter(Boolean).join('\n')
+}

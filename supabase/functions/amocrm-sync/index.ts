@@ -18,7 +18,10 @@ import { dialogMove, stillEarly } from '../_shared/analytics/dialogStage.js'
 import { capiEvent, waPhoneOf, dialogStageRow, CAPI_DEFAULT_EVENTS, CAPI_MAX_AGE_MS } from '../_shared/analytics/metaCapi.js'
 import { pickLead, planFor } from '../_shared/analytics/waMatch.js'
 import { parseInquiry, attributable } from '../_shared/inquiry.js'
-import { originOf, convIdOfNote, pickConvLead, convPlan, ignoredPolygramLead } from '../_shared/analytics/polygram.js'
+import {
+  originOf, convIdOfNote, pickConvLead, convPlan, ignoredPolygramLead,
+  hubLeadDue, pickPhoneContact, hubContactPayload, hubLeadPayload, hubLeadNote,
+} from '../_shared/analytics/polygram.js'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -708,13 +711,55 @@ function polygramApi(key: string) {
     throw new Error(`Polygram ${path}: rate limited`)
   }
 }
+async function amoWrite(cfg: Cfg, method: string, path: string, body: unknown) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`https://${cfg.domain}.amocrm.ru/api/v4/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${Deno.env.get('AMO_TOKEN')!}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 700 * (attempt + 1)))
+      continue
+    }
+    if (!res.ok) throw new Error(`amoCRM ${method} ${path} ${res.status}: ${(await res.text()).slice(0, 200)}`)
+    return res.status === 204 ? null : await res.json()
+  }
+  throw new Error(`amoCRM ${path}: rate limited`)
+}
+
+/** Сделка от хаба: контакт по телефону (нет — создаём), сделка «Обращение: Имя (WhatsApp)», примечание со ссылкой. */
+async function createHubLead(
+  cfg: Cfg,
+  o: { contacts: any[]; phone: string | null; name?: string; convId: string; channelName?: string; adId?: string | null; status?: number },
+) {
+  if (!o.phone) throw new Error('no phone')
+  let contactId = pickPhoneContact(o.contacts, o.phone)
+  if (!contactId) {
+    const r = await amoWrite(cfg, 'POST', 'contacts', [hubContactPayload(o.name, o.phone)])
+    contactId = r?._embedded?.contacts?.[0]?.id
+    if (!contactId) throw new Error('contact not created')
+  }
+  const l = await amoWrite(cfg, 'POST', 'leads', [
+    hubLeadPayload({ name: o.name, phone: o.phone, contactId, channelName: o.channelName, ...(o.status ? { status: o.status } : {}) }),
+  ])
+  const leadId = Number(l?._embedded?.leads?.[0]?.id)
+  if (!leadId) throw new Error('lead not created')
+  try {
+    await amoWrite(cfg, 'POST', `leads/${leadId}/notes`, [{ note_type: 'common', params: { text: hubLeadNote(o.convId, o.adId) } }])
+  } catch (e) {
+    console.error(`hub lead note ${leadId}: ${(e as Error).message}`)
+  }
+  return leadId
+}
+
 async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient>, cfg: Cfg) {
   const pc = cfg.polygram
   if (!pc?.enabled) return null
   const key = Deno.env.get('POLYGRAM_API_KEY')
   if (!key) return { error: 'no POLYGRAM_API_KEY' }
   const pg = polygramApi(key)
-  const out = { linked: 0, not_found: 0, skipped: 0, planned: 0, written: 0, messages: 0, errors: [] as string[] }
+  const out = { linked: 0, not_found: 0, skipped: 0, created: 0, hub_dry: 0, planned: 0, written: 0, messages: 0, errors: [] as string[] }
   const old = new Date(Date.now() - 60 * 86400e3).toISOString()
   await db.from('pg_messages').delete().lt('at', old)
   await db.from('pg_conversations').delete().lt('received_at', old)
@@ -730,13 +775,23 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
     .order('received_at')
     .limit(PG_PER_RUN)
   if (error) throw new Error(`pg_conversations: ${error.message}`)
+  // Название канала («WhatsApp: +7 776 …») вебхук не присылает — берём у других диалогов того же канала.
+  // API Polygram спрашиваем только если чего-то не хватает, и один раз на диалог (не опрос в цикле).
+  const chIds = [...new Set((convs ?? []).filter((c: any) => !c.channel_name && c.channel_id).map((c: any) => c.channel_id))]
+  const chName = new Map<string, string>()
+  if (chIds.length) {
+    const { data: named } = await db.from('pg_conversations').select('channel_id, channel_name').in('channel_id', chIds).not('channel_name', 'is', null).limit(500)
+    for (const n of named ?? []) chName.set(n.channel_id, n.channel_name)
+  }
   for (const c of convs ?? []) {
     try {
-      const info = await pg(`/public/conversations/${c.conversation_id}`)
+      const known = { ...c, channel_name: c.channel_name ?? chName.get(c.channel_id) ?? null }
+      const needApi = !known.channel_type || !known.channel_name || !known.phone || (!known.contact_id && c.match_attempts === 0)
+      const info = needApi && c.match_attempts < 2 ? await pg(`/public/conversations/${c.conversation_id}`) : null
       const ch = info?.channel_type ?? c.channel_type
       const upd: any = {
         channel_type: ch,
-        channel_name: info?.channel_name ?? c.channel_name,
+        channel_name: info?.channel_name ?? known.channel_name,
         channel_id: info?.channel_id ?? c.channel_id,
         contact_id: info?.contact?.id ?? c.contact_id,
         phone: c.phone || String(info?.contact?.external_id ?? '').replace(/\D/g, '') || null,
@@ -768,6 +823,48 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
         }
       }
       const hit = pickConvLead({ convId: c.conversation_id, firstAt: upd.first_message_at, leads, noteConv })
+      // Своей открытой сделки нет (сбой связки Polygram → amo или повторный клиент) — создаёт хаб.
+      const due = hubLeadDue({ conv: { ...c, ...upd, channel_type: ch }, hit, now: Date.now(), mode: pc.create_leads })
+      if (due === 'wait') {
+        await db.from('pg_conversations').update(upd).eq('conversation_id', c.conversation_id)
+        continue
+      }
+      if (due === 'create') {
+        if (pc.write !== true) {
+          await db.from('pg_conversations').update({ ...upd, match_how: 'hub_dry' }).eq('conversation_id', c.conversation_id)
+          out.hub_dry++
+          continue
+        }
+        // Бронь: два запуска одновременно не создадут две сделки. Упадёт — останется 'hub_creating' с error.
+        const { data: claimed } = await db
+          .from('pg_conversations')
+          .update({ ...upd, match_how: 'hub_creating' })
+          .eq('conversation_id', c.conversation_id)
+          .is('lead_id', null)
+          .is('match_how', null)
+          .select('conversation_id')
+        if (!claimed?.length) continue
+        let leadId: number
+        try {
+          leadId = await createHubLead(cfg, {
+            contacts: cs, phone, name: (info ?? (await pg(`/public/conversations/${c.conversation_id}`).catch(() => null)))?.contact?.name, convId: c.conversation_id,
+            channelName: upd.channel_name, adId: c.ad_id, status: pc.lead_status,
+          })
+        } catch (e) {
+          // Сделка не создана (сеть, 5xx) — снимаем бронь, следующий запуск попробует снова; контакт,
+          // если успел создаться, найдётся по телефону. После 20 попыток оставляем 'hub_creating' с ошибкой.
+          const msg = (e as Error).message.slice(0, 300)
+          out.errors.push(`${c.conversation_id}: ${msg}`)
+          await db
+            .from('pg_conversations')
+            .update({ match_how: upd.match_attempts >= 20 ? 'hub_creating' : null, error: msg })
+            .eq('conversation_id', c.conversation_id)
+          continue
+        }
+        await db.from('pg_conversations').update({ lead_id: leadId, match_how: 'hub', error: null }).eq('conversation_id', c.conversation_id)
+        out.created++
+        continue
+      }
       if (!hit) {
         const late = Date.now() - Date.parse(c.received_at) > PG_GIVE_UP_MS
         await db.from('pg_conversations').update({ ...upd, ...(late ? { match_how: 'not_found' } : {}) }).eq('conversation_id', c.conversation_id)
