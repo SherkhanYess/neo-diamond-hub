@@ -129,3 +129,76 @@ export function inquiryDeal(conv, messages, parse, brands) {
     inquiry: { kind: r.kind, code: r.code, brand: r.brand, entry: r.entry, type: r.type, page: r.page, ad_id: r.adId, ad_short: r.adShort, utm: u },
   }
 }
+
+// ── Этапы из тегов Polygram (шаг 3, владелец 17.12.2026) ─────────────────────────────────────────────
+// Менеджеры ставят этапы тегами категории «Первичная продажа», а в amo они не доходят. Тег → этап хаба
+// (те же, что этапы amo в integrations.amocrm.config.status_stage). «Сделка успешна» и «Договор
+// подписан» → «Продажа»: продажа считается только по выигранной сделке amo (там сумма), но ступени ниже
+// (квал, встречи) тег продажи засчитывает.
+export const STAGE_CATEGORY = 'Первичная продажа'
+export const TAG_STAGE = {
+  'Квалификация пройдена': 'Квалифицирован',
+  'Встреча назначена': 'Встреча назначена',
+  'Встреча проведена': 'Встреча состоялась',
+  'Договор подписан': 'Продажа',
+  'Сделка успешна': 'Продажа',
+}
+const almatyHour = (iso) => (new Date(iso).getUTCHours() + 5) % 24
+
+/**
+ * Ночная массовая разметка: менеджер проставляет этапы старым клиентам задним числом (13.12 23:39–23:46,
+ * 15.12 01:26–01:28). Дата тега тогда не дата события — такие отметки не считаем.
+ * Ночь — с 22:00 до 09:00 по Алматы; пачка — 3+ этапных тега в пределах 10 минут.
+ */
+export function backfillIds(events, { windowMs = 10 * 60e3, min = 3 } = {}) {
+  const stage = events.filter((e) => TAG_STAGE[e.tag] || e.category === STAGE_CATEGORY).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const out = new Set()
+  for (const e of stage) {
+    if (!TAG_STAGE[e.tag]) continue
+    const h = almatyHour(e.at)
+    if (h >= 9 && h < 22) continue
+    const t = Date.parse(e.at)
+    const near = stage.filter((x) => TAG_STAGE[x.tag] && Math.abs(Date.parse(x.at) - t) <= windowMs)
+    if (near.length >= min) out.add(e.id)
+  }
+  return out
+}
+
+/**
+ * События tag.added → строки pg_stage_marks. convs — строки pg_conversations этих контактов
+ * ({ conversation_id, contact_id, lead_id, first_message_at }); pgDeals — Map conversation_id → crm_id 'pg:…'.
+ * Сделка — из диалога события, иначе последний диалог контакта со сделкой.
+ */
+export function stageMarks(events, convs, pgDeals) {
+  const byConv = new Map(convs.map((c) => [c.conversation_id, c]))
+  const byContact = new Map()
+  for (const c of [...convs].sort((a, b) => String(b.first_message_at ?? '').localeCompare(String(a.first_message_at ?? '')))) {
+    if (!byContact.has(c.contact_id)) byContact.set(c.contact_id, [])
+    byContact.get(c.contact_id).push(c)
+  }
+  const back = backfillIds(events)
+  const pick = (list) => {
+    for (const c of list) {
+      if (c?.lead_id) return { lead_id: Number(c.lead_id), pg_crm_id: null }
+      const pg = c && pgDeals.get(c.conversation_id)
+      if (pg) return { lead_id: null, pg_crm_id: pg }
+    }
+    return { lead_id: null, pg_crm_id: null }
+  }
+  return events
+    .filter((e) => e.category === STAGE_CATEGORY && TAG_STAGE[e.tag])
+    .map((e) => {
+      let target = pick((e.conversation_ids ?? []).map((id) => byConv.get(id)))
+      if (!target.lead_id && !target.pg_crm_id) target = pick(byContact.get(e.contact_id) ?? [])
+      return { event_id: e.id, contact_id: e.contact_id, tag: e.tag, stage_name: TAG_STAGE[e.tag], at: e.at, backfill: back.has(e.id), ...target }
+    })
+}
+
+/** Ступени для сделки хаба без amo: этап и все ниже него, кроме «Продажи» (её даёт только amo с суммой). */
+export function ladderStages(stageName, stages) {
+  const top = stages.find((s) => s.name === stageName)
+  if (!top) return []
+  return stages
+    .filter((s) => s.sort_order <= top.sort_order && s.sort_order >= 2 && !s.is_sale && s.name !== 'Продажа')
+    .map((s) => s.name)
+}

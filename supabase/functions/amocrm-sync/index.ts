@@ -253,11 +253,13 @@ export function timeline(lead: Lead, evs: any[], cfg: Cfg, ctx: Ctx) {
   if (core[0]) reach(core[0], created, null)
   const moves = evs.filter((e) => e.type === 'lead_status_changed').sort((a, b) => a.at.localeCompare(b.at))
   for (const e of moves) {
-    const st = stageOf(e.pipeline_id, e.status_id)
+    // _stage — отметка этапа тегом Polygram (pg_stage_marks): менеджеры ставят этапы там, в amo они не доходят.
+    const st = e._stage ? ctx.stageByName.get(e._stage) ?? null : stageOf(e.pipeline_id, e.status_id)
     if (st) reach(st, e.at, e.created_by)
   }
+  const amoMoves = moves.filter((e) => !e._stage)
   const cur = stageOf(lead.pipeline_id, lead.status_id)
-  if (cur) reach(cur, moves.length ? moves[moves.length - 1].at : created, null)
+  if (cur) reach(cur, amoMoves.length ? amoMoves[amoMoves.length - 1].at : created, null)
 
   const sale = core.find((s: any) => s.is_sale)
   const won = lead.status_id === 142 || (cur && sale && cur.id === sale.id)
@@ -1106,6 +1108,19 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
     if (!byLead.has(e.lead_id)) byLead.set(e.lead_id, [])
     byLead.get(e.lead_id)!.push(e)
   }
+  // Этапы тегами Polygram (0065): как переходы amo, но без автора. Ночные пачки задним числом не считаем.
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: marks, error: mErr } = await db
+      .from('pg_stage_marks')
+      .select('lead_id, stage_name, at')
+      .in('lead_id', ids.slice(i, i + 200))
+      .eq('backfill', false)
+    if (mErr) throw new Error(`pg_stage_marks: ${mErr.message}`)
+    for (const m of marks ?? []) {
+      if (!byLead.has(m.lead_id)) byLead.set(m.lead_id, [])
+      byLead.get(m.lead_id)!.push({ type: 'lead_status_changed', at: m.at, created_by: null, _stage: m.stage_name })
+    }
+  }
 
   const mapped = tracked.map((l) => {
     const m = mapLead(l, byLead.get(l.id) ?? [], cfg, ctx)
@@ -1246,12 +1261,17 @@ Deno.serve(async (req) => {
       for (const l of r?._embedded?.leads ?? []) leads.set(l.id, l)
       if (!r?._links?.next) break
     }
+    // Новые отметки этапов тегами Polygram — пересчитать эти сделки.
+    const { data: fresh } = await db.from('pg_stage_marks').select('lead_id').is('applied_at', null).not('lead_id', 'is', null).limit(500)
+    const marked = [...new Set((fresh ?? []).map((m: any) => Number(m.lead_id)))]
+    for (const id of marked) changed.add(id)
     const missing = [...changed].filter((id) => !leads.has(id))
     for (const l of await fetchLeadsByIds(get, missing)) leads.set(l.id, l)
 
     const ctx = await loadContext(db, get, cfg)
     const res = await processLeads(db, [...leads.values()], cfg, ctx)
-    Object.assign(stats, { events: evCount, leads: leads.size, ...res })
+    if (marked.length) await db.from('pg_stage_marks').update({ applied_at: new Date().toISOString() }).in('lead_id', marked).is('applied_at', null)
+    Object.assign(stats, { events: evCount, leads: leads.size, pg_marks: marked.length, ...res })
     // Пачки перезагрузки WhatsApp (0042): 15+ сделок за ±5 мин — не новые заявки.
     const { data: reload } = await db.rpc('mark_reload_bursts', { days: 7 })
     if (reload) Object.assign(stats, { reload })

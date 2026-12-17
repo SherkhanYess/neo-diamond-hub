@@ -6,7 +6,7 @@
 //      (POST /public/workflows/{id}/trigger). Сценарий сам смотрит текущий этап-тег и не двигает назад.
 // Auth: заголовок x-sync-key = SYNC_KEY (pg_cron каждые 2 минуты). Настройки — integrations.key = 'polygram'.
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats } from '../_shared/analytics/polygramHub.js'
+import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages } from '../_shared/analytics/polygramHub.js'
 import { parseInquiry } from '../_shared/inquiry.js'
 import { apiMessageRow } from '../_shared/analytics/polygram.js'
 
@@ -254,6 +254,93 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
   return { ...out, errors: out.errors.slice(0, 3) }
 }
 
+// ------------------------------------------------------------------ 4. этапы из тегов Polygram (0065)
+// tag.added «Первичная продажа» → pg_stage_marks. Сделкам amo этапы вливает amocrm-sync (applied_at),
+// обращениям Polygram без amo — здесь: этап и ступени ниже (без «Продажи» — её даёт только amo с суммой).
+async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
+  const mc = cfg.marks
+  if (!mc?.enabled) return null
+  // Первый проход — с mc.since; дальше последние 3 дня (пачки ищем с запасом в час).
+  const from = state.marks_full ? new Date(Date.now() - 3 * 86400e3).toISOString() : mc.since
+  const evs: any[] = []
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await db
+      .from('pg_events')
+      .select('id, occurred_at, contact_id, payload')
+      .eq('type', 'tag.added')
+      .gte('occurred_at', from)
+      .order('occurred_at')
+      .range(off, off + 999)
+    if (error) throw new Error(`pg_events: ${error.message}`)
+    evs.push(...(data ?? []))
+    if (!data || data.length < 1000) break
+  }
+  const events = evs.map((e: any) => ({
+    id: e.id,
+    at: e.occurred_at,
+    tag: e.payload?.tag,
+    category: e.payload?.category,
+    contact_id: e.payload?.contact_id ?? e.contact_id,
+    conversation_ids: e.payload?.conversation_ids ?? [],
+  }))
+  const ids = events.map((e) => e.id)
+  const have = new Set<string>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await db.from('pg_stage_marks').select('event_id').in('event_id', ids.slice(i, i + 200))
+    for (const r of data ?? []) have.add(r.event_id)
+  }
+  const contacts = [...new Set(events.filter((e) => !have.has(e.id)).map((e) => e.contact_id).filter(Boolean))]
+  const convs: any[] = []
+  for (let i = 0; i < contacts.length; i += 100) {
+    const { data, error } = await db.from('pg_conversations').select('conversation_id, contact_id, lead_id, first_message_at').in('contact_id', contacts.slice(i, i + 100))
+    if (error) throw new Error(`pg_conversations: ${error.message}`)
+    convs.push(...(data ?? []))
+  }
+  const pgDeals = new Map<string, string>()
+  const convIds = convs.map((c) => c.conversation_id)
+  for (let i = 0; i < convIds.length; i += 200) {
+    const { data } = await db.from('deals').select('crm_id, pg_conversation_id').eq('is_ignored', false).in('pg_conversation_id', convIds.slice(i, i + 200))
+    for (const d of data ?? []) pgDeals.set(d.pg_conversation_id, d.crm_id)
+  }
+  const rows = stageMarks(events, convs, pgDeals).filter((r: any) => !have.has(r.event_id))
+  const out = { new: rows.length, amo: 0, pg: 0, none: 0, backfill: 0, pg_events: 0 }
+  if (rows.length) {
+    const { error } = await db.from('pg_stage_marks').upsert(rows, { onConflict: 'event_id', ignoreDuplicates: true })
+    if (error) throw new Error(`pg_stage_marks: ${error.message}`)
+  }
+  for (const r of rows) {
+    if (r.backfill) out.backfill++
+    else if (r.lead_id) out.amo++
+    else if (r.pg_crm_id) out.pg++
+    else out.none++
+  }
+  state.marks_full = true
+  // Обращения Polygram без amo: этапы пишем сами.
+  const { data: pend } = await db.from('pg_stage_marks').select('event_id, pg_crm_id, stage_name, at').is('applied_at', null).not('pg_crm_id', 'is', null).eq('backfill', false).limit(500)
+  if (pend?.length) {
+    const { data: stages } = await db.from('funnel_stages').select('id, name, sort_order, is_sale')
+    const stageId = new Map((stages ?? []).map((s: any) => [s.name, s.id]))
+    const crmIds = [...new Set(pend.map((p: any) => p.pg_crm_id))]
+    const { data: deals } = await db.from('deals').select('id, crm_id').in('crm_id', crmIds)
+    const dealOf = new Map((deals ?? []).map((d: any) => [d.crm_id, d.id]))
+    const evRows: any[] = []
+    for (const p of pend) {
+      const deal = dealOf.get(p.pg_crm_id)
+      if (!deal) continue
+      for (const name of ladderStages(p.stage_name, stages ?? [])) evRows.push({ deal_id: deal, stage_id: stageId.get(name), entered_at: p.at })
+    }
+    // Самая ранняя отметка на ступень: сортируем, дубли (deal, stage) пропускает уникальный ключ.
+    evRows.sort((a, b) => a.entered_at.localeCompare(b.entered_at))
+    for (const r of evRows) {
+      const { error } = await db.from('deal_stage_events').upsert(r, { onConflict: 'deal_id,stage_id', ignoreDuplicates: true })
+      if (error) throw new Error(`deal_stage_events: ${error.message}`)
+      out.pg_events++
+    }
+    await db.from('pg_stage_marks').update({ applied_at: new Date().toISOString() }).in('event_id', pend.map((p: any) => p.event_id))
+  }
+  return out
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method' }, 405)
   const expected = Deno.env.get('SYNC_KEY') ?? ''
@@ -269,7 +356,7 @@ Deno.serve(async (req) => {
   const stats: Record<string, unknown> = {}
   const problems: string[] = []
   const state = integ.state ?? {}
-  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries]] as const) {
+  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries], ['marks', marks]] as const) {
     try {
       stats[name] = await fn(db, api, cfg, state)
     } catch (e) {

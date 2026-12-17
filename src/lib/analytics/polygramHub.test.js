@@ -103,3 +103,46 @@ describe('строка обращения из Polygram', () => {
     expect(d).toMatchObject({ utm_source: 'none', utm_medium: 'whatsapp', ad_id: null })
   })
 })
+
+import { backfillIds, stageMarks, ladderStages, TAG_STAGE } from './polygramHub.js'
+describe('этапы из тегов Polygram', () => {
+  const ev = (id, tag, at, extra = {}) => ({ id, tag, category: 'Первичная продажа', at, contact_id: 'c' + id, conversation_ids: ['v' + id], ...extra })
+  it('ночная пачка — задним числом, дневные и одиночные ночные — нет', () => {
+    const night = ['18:39', '18:40', '18:41', '18:44'].map((t, i) => ev('n' + i, 'Квалификация пройдена', `2026-12-13T${t}:00Z`)) // 23:39… Алматы
+    const day = ['08:40', '08:42', '08:45'].map((t, i) => ev('d' + i, 'Встреча назначена', `2026-12-15T${t}:00Z`)) // 13:40… Алматы
+    const lone = ev('l', 'Встреча проведена', '2026-12-16T15:37:00Z') // 20:37 Алматы
+    const one = ev('o', 'Сделка успешна', '2026-12-16T18:00:00Z') // 23:00 Алматы, одна
+    const b = backfillIds([...night, ...day, lone, one])
+    expect([...b].sort()).toEqual(['n0', 'n1', 'n2', 'n3'])
+  })
+  it('сделка: из диалога события, иначе последний диалог контакта; обращение pg — если amo нет', () => {
+    const convs = [
+      { conversation_id: 'v1', contact_id: 'c1', lead_id: 13078655, first_message_at: '2026-12-13T10:00:00Z' },
+      { conversation_id: 'old', contact_id: 'c2', lead_id: 111, first_message_at: '2026-12-01T10:00:00Z' },
+      { conversation_id: 'new', contact_id: 'c2', lead_id: 222, first_message_at: '2026-12-10T10:00:00Z' },
+      { conversation_id: 'v3', contact_id: 'c3', lead_id: null, first_message_at: '2026-12-14T10:00:00Z' },
+    ]
+    const pg = new Map([['v3', 'pg:v3']])
+    const rows = stageMarks(
+      [
+        ev('1', 'Встреча назначена', '2026-12-16T07:29:00Z'),
+        { ...ev('2', 'Квалификация пройдена', '2026-12-16T08:00:00Z'), contact_id: 'c2', conversation_ids: ['gone'] },
+        ev('3', 'Встреча проведена', '2026-12-16T09:00:00Z'),
+        ev('4', 'Ответственный назначен', '2026-12-16T09:00:00Z'),
+      ],
+      convs,
+      pg,
+    )
+    expect(rows.map((r) => [r.event_id, r.stage_name, r.lead_id, r.pg_crm_id, r.backfill])).toEqual([
+      ['1', 'Встреча назначена', 13078655, null, false],
+      ['2', 'Квалифицирован', 222, null, false],
+      ['3', 'Встреча состоялась', null, 'pg:v3', false],
+    ])
+  })
+  it('ступени без amo: до этапа включительно, без заявки и продажи', () => {
+    const st = ['Заявка', 'Квалифицирован', 'Встреча назначена', 'Встреча состоялась', 'Продажа'].map((name, i) => ({ name, sort_order: i + 1, is_sale: name === 'Продажа' }))
+    expect(ladderStages('Встреча состоялась', st)).toEqual(['Квалифицирован', 'Встреча назначена', 'Встреча состоялась'])
+    expect(ladderStages('Продажа', st)).toEqual(['Квалифицирован', 'Встреча назначена', 'Встреча состоялась'])
+    expect(TAG_STAGE['Сделка успешна']).toBe('Продажа')
+  })
+})
