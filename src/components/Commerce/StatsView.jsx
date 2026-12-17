@@ -177,7 +177,7 @@ function Chart({ card, periods, hover, onHover, grain }) {
         {delta != null && (
           <span className={card.neutral || Math.abs(delta) < 0.005 ? '' : delta > 0 !== !!card.inverse ? 'is-up' : 'is-down'}>
             {delta > 0 ? '+' : ''}
-            {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
+            {(delta * 100).toLocaleString('ru-RU', { maximumFractionDigits: 0 })}% к {grain === 'day' ? 'прошлому дню' : grain === 'week' ? 'прошлой неделе' : 'прошлому месяцу'}
           </span>
         )}
       </div>
@@ -204,7 +204,7 @@ export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = '
   const setMode = (v) => (setModeState(v), write(`${prefix}.mode`, v))
   const [win, setWinState] = useState(() => Number(read(`${prefix}.window`, DEFAULT_WINDOW)) || DEFAULT_WINDOW)
   const setWin = (v) => (setWinState(v), write(`${prefix}.window`, String(v)))
-  const periods = useMemo(() => statPeriods(grain, today(), { weekStart }), [grain, weekStart])
+  const periods = useMemo(() => statPeriods(grain, today(), { weekStart, n: grain === 'day' ? 14 : 12 }), [grain, weekStart])
   const need = useMemo(() => monthsFor(periods), [periods])
   const [months, setMonths] = useState(null)
   const [cohorts, setCohorts] = useState(null)
@@ -238,6 +238,9 @@ export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = '
     <div className="stat">
       <div className="stat__head">
         <div className="rep__tabs">
+          <button className={grain === 'day' ? 'is-active' : ''} onClick={() => setGrain('day')}>
+            По дням
+          </button>
           <button className={grain === 'week' ? 'is-active' : ''} onClick={() => setGrain('week')}>
             По неделям
           </button>
@@ -265,7 +268,9 @@ export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = '
           </div>
         )}
         <span className="stat__note">
-          {grain === 'week'
+          {grain === 'day'
+            ? `${periods.length} ${plural(periods.length, ['законченный день', 'законченных дня', 'законченных дней'])} · ${periods.length ? `${periods[0].short} — ${periods[periods.length - 1].short}` : ''}`
+            : grain === 'week'
             ? `${periods.length} ${plural(periods.length, ['законченная неделя', 'законченные недели', 'законченных недель'])} (${DAYS[weekStart]}–${DAYS[lastDay]}) · ${range}`
             : `${periods.length} ${plural(periods.length, ['законченный месяц', 'законченных месяца', 'законченных месяцев'])}${periods.length ? ` · ${periods[0].label} — ${periods[periods.length - 1].label}` : ''}`}
         </span>

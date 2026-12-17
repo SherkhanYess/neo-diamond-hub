@@ -119,6 +119,16 @@ const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`
  */
 export function statPeriods(grain, today, { weekStart = 1, n = 12, firstMonth = '2026-08' } = {}) {
   const t = String(today).slice(0, 10)
+  // day: n последних законченных дней, до вчерашнего включительно (владелец 17.12.2026: «аналитика по дням»).
+  if (grain === 'day') {
+    const out = []
+    for (let i = n; i >= 1; i--) {
+      const d = addDays(t, -i)
+      const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][new Date(`${d}T00:00:00Z`).getUTCDay()]
+      out.push({ key: d, from: d, to: d, label: `${dm(d)}, ${wd}`, short: dm(d) })
+    }
+    return out
+  }
   if (grain === 'week') {
     const cur = weekStartOf(t, weekStart)
     const out = []
