@@ -127,7 +127,8 @@ async function cohort(db: any, from: string, to?: string) {
     const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
     const deals = await all(db, 'deals', DEAL, (q) => q.gte('created_at', shift(`${month}-01T00:00:00Z`, -5)).lt('created_at', shift(`${next}-01T00:00:00Z`, -5)))
     const ids = deals.filter((d: any) => !d.is_ignored).map((d: any) => d.id)
-    const crm = deals.map((d: any) => d.crm_id).filter(Boolean)
+    // Только сделки amo: у обращений из Polygram crm_id = 'pg:<диалог>', их переписки нет в crm_chat_events.
+    const crm = deals.map((d: any) => d.crm_id).filter((id: any) => /^\d+$/.test(String(id ?? '')))
     const events: any[] = []
     const chats: any[] = []
     for (let i = 0; i < ids.length; i += 200)
