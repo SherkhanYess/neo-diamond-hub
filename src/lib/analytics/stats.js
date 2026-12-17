@@ -73,6 +73,43 @@ export const CONVERTER_SECTIONS = CONVERTERS.map(([via, title, budget]) => ({
   ],
 }))
 
+// Маркетинг → «По неделям» — как графики листа «Статистики недели» (владелец 17.12.2026): ряд расхода,
+// ряд заявок (итого, сайт, вотсап, профиль) и ряд воронки. Считается как «Коммерция»: по умолчанию
+// по дате события (строки «Аналитики дохода»), по неделе заявки — переключателем.
+const SHEET_COLS = [
+  ['site', 'сайт', 'Таргет сайт'],
+  ['wa', 'вотсап', 'Таргет вотсап'],
+  ['profile', 'профиль', 'Таргет на профиль'],
+]
+export const MARKETING_SHEET_SECTIONS = [
+  {
+    key: 'sheet-spend',
+    title: 'Расход',
+    cards: [
+      { label: 'Бюджет итого', kind: 'money', parts: [[NEW, 'кол-во бюджета']], neutral: true, byDate: 'по дню расхода', noLink: true },
+      ...SHEET_COLS.map(([, , row]) => ({ label: row, kind: 'money', parts: [[NEW, row, 'кол-во бюджета']], neutral: true, byDate: 'по дню расхода', noLink: true })),
+    ],
+  },
+  {
+    key: 'sheet-leads',
+    title: 'Заявки',
+    cards: [
+      { label: 'Заявки итого', parts: [[NEW, 'кол-во заявок']], co: [['new']], noLink: true },
+      ...SHEET_COLS.map(([via, name, row]) => ({ label: `Заявки ${name}`, parts: [[NEW, row, 'кол-во заявок']], co: [['new', null, null, via]], noLink: true })),
+    ],
+  },
+  {
+    key: 'sheet-funnel',
+    title: 'Воронка',
+    cards: [
+      { label: 'Состоявшиеся диалоги', parts: [[NEW, 'кол-во состоявшихся диалогов']], co: [['new', 'dialog']] },
+      { label: 'Квал-лиды', parts: [[NEW, 'кол-во квалифицированных лидов']], co: [['new', 'qual']] },
+      { label: 'Назначенные примерки', parts: [[NEW, 'кол-во назначенных примерок']], co: [['new', 'set']] },
+      { label: 'Состоявшиеся примерки', parts: [[NEW, 'кол-во состоявшихся примерок']], co: [['new', 'held']] },
+    ],
+  },
+]
+
 const RU_MON = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`
 

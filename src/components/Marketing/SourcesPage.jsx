@@ -12,7 +12,7 @@ import EmptyState from "../common/EmptyState";
 import ConvertersView from "./ConvertersView";
 import EtalonsView from "./EtalonsView";
 import { StatsBoard } from "../Commerce/StatsView";
-import { CONVERTER_SECTIONS } from "../../lib/analytics/stats";
+import { MARKETING_SHEET_SECTIONS } from "../../lib/analytics/stats";
 import "../v2/v2.css";
 import "./Marketing.css";
 
@@ -170,10 +170,10 @@ export default function SourcesPage() {
       <div>
         {tabs}
         <StatsBoard
-          sections={CONVERTER_SECTIONS}
-          cohortOnly
+          sections={MARKETING_SHEET_SECTIONS}
+          cols={4}
           prefix="mkt.stats"
-          intro="Реклама Instagram по конвертерам, Neo Diamond, все города. Цена квала — расход недели / квал-лиды из её заявок."
+          intro="Новые клиенты Neo Diamond, все города — те же графики, что на листе «Статистики недели»."
         />
       </div>
     );

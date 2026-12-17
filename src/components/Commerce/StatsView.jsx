@@ -194,7 +194,7 @@ export default function StatsView() {
  * Графики по неделям и месяцам. sections — разделы карточек (stats.js); cohortOnly — только «по неделе
  * заявки» (Маркетинг: квалы по конвертерам есть лишь там); prefix — ключи памяти вида.
  */
-export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = 'com.stats', intro }) {
+export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = 'com.stats', intro, cols = 3 }) {
   const weekStart = useWeekStart()
   const [grain, setGrainState] = useState(() => read(`${prefix}.grain`, 'week'))
   const setGrain = (g) => (setGrainState(g), write(`${prefix}.grain`, g))
@@ -282,7 +282,7 @@ export function StatsBoard({ sections = SECTIONS, cohortOnly = false, prefix = '
       {stats?.map((sec) => (
         <section className={`stat__sec stat__sec--${sec.key}`} key={sec.key}>
           <h3 className="stat__title">{sec.title}</h3>
-          <div className="stat__grid">
+          <div className={`stat__grid${cols === 4 ? ' stat__grid--4' : ''}`}>
             {sec.cards.map((c, i) => {
               return (
                 <article className="stat__card" key={c.label}>

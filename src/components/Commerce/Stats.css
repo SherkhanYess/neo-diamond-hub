@@ -19,6 +19,8 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
+.stat__grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .stat__grid--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stat__card {
   background: var(--paper-000);
   border: 1px solid var(--ink-100);
