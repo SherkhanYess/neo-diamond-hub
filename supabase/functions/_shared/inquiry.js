@@ -32,6 +32,8 @@ export const ENTRIES = {
   tb: { source: 'tiktok', medium: 'bio', label: 'TikTok · профиль' },
   ta: { source: 'tiktok', medium: 'cpc', label: 'TikTok · реклама' },
   gs: { source: '2gis', medium: 'card', label: '2ГИС · карточка' },
+  // Билборд (владелец 14.12.2026): QR / neodiamond.kz/bb → сайт → [N·bb-…]; QR сразу в чат → [N·bb].
+  bb: { source: 'billboard', medium: 'outdoor', label: 'Билборд' },
   wm: { source: 'none', medium: 'manager', label: 'Менеджер прислал ссылку в чате' },
   ht: { source: 'none', medium: 'hint', label: 'Ссылка-намёк' },
   sh: { source: 'none', medium: 'share', label: 'Поделились ссылкой' },

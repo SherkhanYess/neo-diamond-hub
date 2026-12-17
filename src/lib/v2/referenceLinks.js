@@ -76,6 +76,7 @@ export const CODE_LEGEND = [
   { code: '[T·ia:51l97-ПР·m]', meaning: 'Сайт taena: вход · объявление (5 знаков) · тип · страница', result: 'Источник по входу → Сайт-каталог' },
   { code: '[N·ib] / [T·is]', meaning: 'Ссылка из профиля сразу в чат', result: 'Instagram → Профиль (bio, сторис)' },
   { code: '[К-ПР·…] / [П-ОБ]', meaning: 'Старый код сайта taena', result: 'Instagram / без источника → Сайт-каталог' },
+  { code: '[N·bb-ОБ·f] / [N·bb]', meaning: 'Билборд: QR или neodiamond.kz/bb → сайт → WhatsApp (или QR сразу в чат)', result: 'Билборд → Сайт-каталог (или QR → WhatsApp)' },
   { code: '[2ГИС]', meaning: '«Пишу из приложения 2ГИС»', result: '2ГИС → Карточка 2ГИС' },
   { code: '[Директ]', meaning: 'Сообщение в Директ без кода', result: 'Instagram → Профиль (bio, сторис)' },
   { code: '[WhatsApp]', meaning: 'WhatsApp без кода (код стёрли)', result: 'Без источника → WhatsApp' },

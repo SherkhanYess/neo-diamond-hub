@@ -48,6 +48,10 @@ describe('parseInquiry', () => {
     expect(parseInquiry('[С-ОБ]').utm.utm_source).toBe('none')
   })
 
+  it('билборд: сайт и QR сразу в чат', () => {
+    expect(parseInquiry('Здравствуйте! Индивидуальный код: [N·bb-ОБ·f]').utm).toEqual({ utm_source: 'billboard', utm_medium: 'site', utm_campaign: 'feed', utm_content: 'bb' })
+    expect(parseInquiry('Здравствуйте! [N·bb]').utm).toEqual({ utm_source: 'billboard', utm_medium: 'outdoor', utm_content: 'wa' })
+  })
   it('2ГИС по тексту по умолчанию', () => {
     expect(parseInquiry('Здравствуйте!\n\nПишу из приложения 2ГИС.\n\nСколько стоит?').kind).toBe('2gis')
     expect(parseInquiry('пишу из 2gis').code).toBe('[2ГИС]')
