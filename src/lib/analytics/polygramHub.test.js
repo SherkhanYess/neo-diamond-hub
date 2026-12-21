@@ -104,16 +104,17 @@ describe('строка обращения из Polygram', () => {
   })
 })
 
-import { backfillIds, stageMarks, ladderStages, TAG_STAGE } from './polygramHub.js'
+import { directLead, markAt, stageMarks, ladderStages, TAG_STAGE } from './polygramHub.js'
 describe('этапы из тегов Polygram', () => {
   const ev = (id, tag, at, extra = {}) => ({ id, tag, category: 'Первичная продажа', at, contact_id: 'c' + id, conversation_ids: ['v' + id], ...extra })
-  it('ночная пачка — задним числом, дневные и одиночные ночные — нет', () => {
-    const night = ['18:39', '18:40', '18:41', '18:44'].map((t, i) => ev('n' + i, 'Квалификация пройдена', `2026-12-13T${t}:00Z`)) // 23:39… Алматы
-    const day = ['08:40', '08:42', '08:45'].map((t, i) => ev('d' + i, 'Встреча назначена', `2026-12-15T${t}:00Z`)) // 13:40… Алматы
-    const lone = ev('l', 'Встреча проведена', '2026-12-16T15:37:00Z') // 20:37 Алматы
-    const one = ev('o', 'Сделка успешна', '2026-12-16T18:00:00Z') // 23:00 Алматы, одна
-    const b = backfillIds([...night, ...day, lone, one])
-    expect([...b].sort()).toEqual(['n0', 'n1', 'n2', 'n3'])
+  it('ночные отметки считаются; после полуночи — прошедшим днём', () => {
+    expect(markAt('2026-12-14T20:26:00Z')).toBe('2026-12-14T18:59:00.000Z') // 15.12 01:26 Алматы → 14.12 23:59
+    expect(markAt('2026-12-13T18:40:00Z')).toBe('2026-12-13T18:40:00Z') // 23:40 — тот же день
+    expect(markAt('2026-12-15T01:00:00Z')).toBe('2026-12-15T01:00:00Z') // 06:00 — уже новый день
+    const night = ['20:26', '20:27', '20:28', '20:29'].map((t, i) => ev('n' + i, 'Встреча проведена', `2026-12-14T${t}:00Z`))
+    const rows = stageMarks(night, [], new Map())
+    expect(rows.map((r) => r.backfill)).toEqual([false, false, false, false])
+    expect(rows.every((r) => r.at === '2026-12-14T18:59:00.000Z')).toBe(true)
   })
   it('сделка: из диалога события, иначе последний диалог контакта; обращение pg — если amo нет', () => {
     const convs = [
@@ -138,6 +139,14 @@ describe('этапы из тегов Polygram', () => {
       ['2', 'Квалифицирован', 222, null, false],
       ['3', 'Встреча состоялась', null, 'pg:v3', false],
     ])
+  })
+  it('Директ: сделка amo по времени первого сообщения, две подходящие — никакая', () => {
+    const c = { first_message_at: '2026-12-20T16:17:11.048Z' }
+    const f = (lead_id, at, origin = 'instagram_business') => ({ lead_id, at, origin })
+    expect(directLead(c, [f(1, '2026-12-20T16:17:07Z'), f(2, '2026-12-20T16:20:00Z')])).toBe(1)
+    expect(directLead(c, [f(1, '2026-12-20T16:17:07Z'), f(2, '2026-12-20T16:17:15Z')])).toBe(null)
+    expect(directLead(c, [f(1, '2026-12-20T16:17:07Z', 'kz.api.kelesu')])).toBe(null)
+    expect(directLead({}, [f(1, '2026-12-20T16:17:07Z')])).toBe(null)
   })
   it('ступени без amo: до этапа включительно, без заявки и продажи', () => {
     const st = ['Заявка', 'Квалифицирован', 'Встреча назначена', 'Встреча состоялась', 'Продажа'].map((name, i) => ({ name, sort_order: i + 1, is_sale: name === 'Продажа' }))

@@ -1108,7 +1108,7 @@ async function processLeads(db: SupabaseClient, leads: Lead[], cfg: Cfg, ctx: Ct
     if (!byLead.has(e.lead_id)) byLead.set(e.lead_id, [])
     byLead.get(e.lead_id)!.push(e)
   }
-  // Этапы тегами Polygram (0065): как переходы amo, но без автора. Ночные пачки задним числом не считаем.
+  // Этапы тегами Polygram (0065): как переходы amo, но без автора. backfill=true — отметка исключена вручную.
   for (let i = 0; i < ids.length; i += 200) {
     const { data: marks, error: mErr } = await db
       .from('pg_stage_marks')

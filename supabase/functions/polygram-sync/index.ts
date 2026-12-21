@@ -6,7 +6,7 @@
 //      (POST /public/workflows/{id}/trigger). Сценарий сам смотрит текущий этап-тег и не двигает назад.
 // Auth: заголовок x-sync-key = SYNC_KEY (pg_cron каждые 2 минуты). Настройки — integrations.key = 'polygram'.
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages } from '../_shared/analytics/polygramHub.js'
+import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages, directLead } from '../_shared/analytics/polygramHub.js'
 import { parseInquiry } from '../_shared/inquiry.js'
 import { apiMessageRow } from '../_shared/analytics/polygram.js'
 
@@ -256,11 +256,11 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
 
 // ------------------------------------------------------------------ 4. этапы из тегов Polygram (0065)
 // tag.added «Первичная продажа» → pg_stage_marks. Сделкам amo этапы вливает amocrm-sync (applied_at),
-// обращениям Polygram без amo — здесь: этап и ступени ниже (без «Продажи» — её даёт только amo с суммой).
+// обращениям Polygram без amo — здесь: этап и ступени ниже (без «Продажи» — она в deals.sale_at, 0069).
 async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
   const mc = cfg.marks
   if (!mc?.enabled) return null
-  // Первый проход — с mc.since; дальше последние 3 дня (пачки ищем с запасом в час).
+  // Первый проход — с mc.since; дальше последние 3 дня.
   const from = state.marks_full ? new Date(Date.now() - 3 * 86400e3).toISOString() : mc.since
   const evs: any[] = []
   for (let off = 0; ; off += 1000) {
@@ -283,18 +283,30 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     contact_id: e.payload?.contact_id ?? e.contact_id,
     conversation_ids: e.payload?.conversation_ids ?? [],
   }))
+  // Отметка без сделки ищет её каждый проход: тег нередко ставят раньше, чем появляется сделка.
   const ids = events.map((e) => e.id)
-  const have = new Set<string>()
+  const linked = new Map<string, boolean>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await db.from('pg_stage_marks').select('event_id').in('event_id', ids.slice(i, i + 200))
-    for (const r of data ?? []) have.add(r.event_id)
+    const { data, error } = await db.from('pg_stage_marks').select('event_id, lead_id, pg_crm_id').in('event_id', ids.slice(i, i + 200))
+    if (error) throw new Error(`pg_stage_marks: ${error.message}`)
+    for (const r of data ?? []) linked.set(r.event_id, !!(r.lead_id || r.pg_crm_id))
   }
-  const contacts = [...new Set(events.filter((e) => !have.has(e.id)).map((e) => e.contact_id).filter(Boolean))]
+  const todo = events.filter((e) => !linked.get(e.id))
+  const contacts = [...new Set(todo.map((e) => e.contact_id).filter(Boolean))]
   const convs: any[] = []
   for (let i = 0; i < contacts.length; i += 100) {
-    const { data, error } = await db.from('pg_conversations').select('conversation_id, contact_id, lead_id, first_message_at').in('contact_id', contacts.slice(i, i + 100))
+    const { data, error } = await db.from('pg_conversations').select('*').in('contact_id', contacts.slice(i, i + 100))
     if (error) throw new Error(`pg_conversations: ${error.message}`)
     convs.push(...(data ?? []))
+  }
+  // Директ: хаб не пишет сделку в диалог Instagram — находим её по времени первого сообщения.
+  for (const c of convs) {
+    if (c.lead_id || c.channel_type !== 'INSTAGRAM' || c.started_by !== 'customer') continue
+    const t = Date.parse(c.first_inbound_at ?? c.first_message_at ?? '')
+    if (!t) continue
+    const { data } = await db.from('crm_lead_first_in').select('lead_id, at, origin')
+      .gte('at', new Date(t - 60e3).toISOString()).lte('at', new Date(t + 60e3).toISOString())
+    c.lead_id = directLead(c, data ?? [])
   }
   const pgDeals = new Map<string, string>()
   const convIds = convs.map((c) => c.conversation_id)
@@ -302,15 +314,28 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     const { data } = await db.from('deals').select('crm_id, pg_conversation_id').eq('is_ignored', false).in('pg_conversation_id', convIds.slice(i, i + 200))
     for (const d of data ?? []) pgDeals.set(d.pg_conversation_id, d.crm_id)
   }
-  const rows = stageMarks(events, convs, pgDeals).filter((r: any) => !have.has(r.event_id))
-  const out = { new: rows.length, amo: 0, pg: 0, none: 0, backfill: 0, pg_events: 0 }
+  const out = { new: 0, relinked: 0, amo: 0, pg: 0, none: 0, created: 0, pg_events: 0, sales: null as any }
+  // Встреча или продажа у клиента, с которым переписку начали мы (он позвонил или пришёл): заводим обращение.
+  const isDeal = (r: any) => ['Встреча назначена', 'Встреча состоялась', 'Продажа'].includes(r.stage_name)
+  for (const r of stageMarks(todo, convs, pgDeals).filter((x: any) => !x.lead_id && !x.pg_crm_id && isDeal(x))) {
+    const c = convs.find((x) => x.contact_id === r.contact_id && x.channel_type === 'WHATSAPP' && x.started_by === 'business' && x.match_how === 'not_found')
+    if (!c || pgDeals.has(c.conversation_id)) continue
+    const { data: msgs } = await db.from('pg_messages').select('at, dir, bot').eq('conversation_id', c.conversation_id).order('at').limit(2000)
+    const { inquiry: _q, ...deal } = inquiryDeal(c, msgs ?? [], parseInquiry, BRANDS) as any
+    const { error } = await db.from('deals').upsert(deal, { onConflict: 'crm_id', ignoreDuplicates: true })
+    if (error) throw new Error(`deals: ${error.message}`)
+    pgDeals.set(c.conversation_id, deal.crm_id)
+    out.created++
+  }
+  const rows = stageMarks(todo, convs, pgDeals).filter((r: any) => !linked.has(r.event_id) || r.lead_id || r.pg_crm_id)
   if (rows.length) {
-    const { error } = await db.from('pg_stage_marks').upsert(rows, { onConflict: 'event_id', ignoreDuplicates: true })
+    const { error } = await db.from('pg_stage_marks').upsert(rows, { onConflict: 'event_id' })
     if (error) throw new Error(`pg_stage_marks: ${error.message}`)
   }
   for (const r of rows) {
-    if (r.backfill) out.backfill++
-    else if (r.lead_id) out.amo++
+    if (linked.has(r.event_id)) out.relinked++
+    else out.new++
+    if (r.lead_id) out.amo++
     else if (r.pg_crm_id) out.pg++
     else out.none++
   }
@@ -338,6 +363,10 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     }
     await db.from('pg_stage_marks').update({ applied_at: new Date().toISOString() }).in('event_id', pend.map((p: any) => p.event_id))
   }
+  // Продажи: тег «Сделка успешна», сумма — из заказа Битрикса (0069).
+  const { data: sales, error: sErr } = await db.rpc('sync_pg_sales')
+  if (sErr) throw new Error(`sync_pg_sales: ${sErr.message}`)
+  out.sales = sales
   return out
 }
 

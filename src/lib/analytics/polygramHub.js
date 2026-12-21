@@ -143,25 +143,15 @@ export const TAG_STAGE = {
   'Договор подписан': 'Продажа',
   'Сделка успешна': 'Продажа',
 }
-const almatyHour = (iso) => (new Date(iso).getUTCHours() + 5) % 24
-
+const ALMATY = 5 * 3600e3
 /**
- * Ночная массовая разметка: менеджер проставляет этапы старым клиентам задним числом (13.12 23:39–23:46,
- * 15.12 01:26–01:28). Дата тега тогда не дата события — такие отметки не считаем.
- * Ночь — с 22:00 до 09:00 по Алматы; пачка — 3+ этапных тега в пределах 10 минут.
+ * Дата отметки. Ночные отметки считаем (владелец 21.12.2026; раньше ночные пачки пропускали и теряли встречи).
+ * Поставили с полуночи до 06:00 по Алматы — это итоги прошедшего рабочего дня, поэтому 23:59 предыдущего дня.
  */
-export function backfillIds(events, { windowMs = 10 * 60e3, min = 3 } = {}) {
-  const stage = events.filter((e) => TAG_STAGE[e.tag] || e.category === STAGE_CATEGORY).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-  const out = new Set()
-  for (const e of stage) {
-    if (!TAG_STAGE[e.tag]) continue
-    const h = almatyHour(e.at)
-    if (h >= 9 && h < 22) continue
-    const t = Date.parse(e.at)
-    const near = stage.filter((x) => TAG_STAGE[x.tag] && Math.abs(Date.parse(x.at) - t) <= windowMs)
-    if (near.length >= min) out.add(e.id)
-  }
-  return out
+export function markAt(iso) {
+  const local = new Date(Date.parse(iso) + ALMATY)
+  if (local.getUTCHours() >= 6) return iso
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - 60e3 - ALMATY).toISOString()
 }
 
 /**
@@ -176,7 +166,6 @@ export function stageMarks(events, convs, pgDeals) {
     if (!byContact.has(c.contact_id)) byContact.set(c.contact_id, [])
     byContact.get(c.contact_id).push(c)
   }
-  const back = backfillIds(events)
   const pick = (list) => {
     for (const c of list) {
       if (c?.lead_id) return { lead_id: Number(c.lead_id), pg_crm_id: null }
@@ -190,8 +179,18 @@ export function stageMarks(events, convs, pgDeals) {
     .map((e) => {
       let target = pick((e.conversation_ids ?? []).map((id) => byConv.get(id)))
       if (!target.lead_id && !target.pg_crm_id) target = pick(byContact.get(e.contact_id) ?? [])
-      return { event_id: e.id, contact_id: e.contact_id, tag: e.tag, stage_name: TAG_STAGE[e.tag], at: e.at, backfill: back.has(e.id), ...target }
+      return { event_id: e.id, contact_id: e.contact_id, tag: e.tag, stage_name: TAG_STAGE[e.tag], at: markAt(e.at), backfill: false, ...target }
     })
+}
+
+/**
+ * Сделка amo для диалога Instagram: обе интеграции видят одно первое сообщение с разницей в несколько секунд.
+ * firsts — crm_lead_first_in ({ lead_id, at, origin }). Больше одной подходящей — не привязываем.
+ */
+export function directLead(conv, firsts, windowMs = 30e3) {
+  const t = Date.parse(conv.first_inbound_at ?? conv.first_message_at ?? '')
+  const hit = firsts.filter((f) => /^instagram/i.test(f.origin ?? '') && Math.abs(Date.parse(f.at) - t) <= windowMs)
+  return hit.length === 1 ? Number(hit[0].lead_id) : null
 }
 
 /** Ступени для сделки хаба без amo: этап и все ниже него, кроме «Продажи» (её даёт только amo с суммой). */
