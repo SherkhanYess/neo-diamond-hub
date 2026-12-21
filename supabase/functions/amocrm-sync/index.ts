@@ -763,7 +763,9 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
   const pg = polygramApi(key)
   const out = { linked: 0, not_found: 0, skipped: 0, created: 0, hub_dry: 0, planned: 0, written: 0, messages: 0, errors: [] as string[] }
   const old = new Date(Date.now() - 60 * 86400e3).toISOString()
-  await db.from('pg_messages').delete().lt('at', old)
+  // Переписку обращений без сделки amo не удаляем — по ней считаются диалоги (0070).
+  const { error: cleanErr } = await db.rpc('clean_pg_messages')
+  if (cleanErr) out.errors.push(`clean_pg_messages: ${cleanErr.message}`)
   await db.from('pg_conversations').delete().lt('received_at', old)
   // Первый текст диалога держим не дольше 2 дней.
   await db.from('pg_conversations').update({ first_text: null }).not('first_text', 'is', null).lt('received_at', new Date(Date.now() - 2 * 86400e3).toISOString())

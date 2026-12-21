@@ -94,6 +94,18 @@ function byLead(chats: any[]) {
   return msgs
 }
 
+/**
+ * Переписка обращений из Polygram без сделки amo: crm_id = 'pg:<диалог>', в crm_chat_events её нет — лежит
+ * в pg_messages (владелец 21.12.2026: без неё их диалоги считались нулём).
+ */
+async function pgChats(db: any, deals: any[]) {
+  const ids = [...new Set(deals.map((d: any) => String(d.crm_id ?? '')).filter((id) => id.startsWith('pg:')).map((id) => id.slice(3)))]
+  const out: any[] = []
+  for (let i = 0; i < ids.length; i += 100)
+    out.push(...(await all(db, 'pg_messages', 'conversation_id, at, dir', (q) => q.in('conversation_id', ids.slice(i, i + 100)).order('at').order('message_id'))))
+  return out.map((m: any) => ({ lead_id: `pg:${m.conversation_id}`, at: m.at, dir: m.dir }))
+}
+
 /** Диалоги сделок. Пара Wazzup: переписка часто лежит во второй сделке пары (двойник, is_ignored) — отдаём её считаемой. */
 function dialogsOf(deals: any[], msgs: Map<string, any[]>) {
   const keptOf = new Map<string, string>()
@@ -127,7 +139,7 @@ async function cohort(db: any, from: string, to?: string) {
     const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
     const deals = await all(db, 'deals', DEAL, (q) => q.gte('created_at', shift(`${month}-01T00:00:00Z`, -5)).lt('created_at', shift(`${next}-01T00:00:00Z`, -5)))
     const ids = deals.filter((d: any) => !d.is_ignored).map((d: any) => d.id)
-    // Только сделки amo: у обращений из Polygram crm_id = 'pg:<диалог>', их переписки нет в crm_chat_events.
+    // У обращений из Polygram ('pg:<диалог>') переписка отдельно — pgChats.
     const crm = deals.map((d: any) => d.crm_id).filter((id: any) => /^\d+$/.test(String(id ?? '')))
     const events: any[] = []
     const chats: any[] = []
@@ -135,6 +147,7 @@ async function cohort(db: any, from: string, to?: string) {
       events.push(...(await all(db, 'deal_stage_events', 'deal_id, stage_id, entered_at', (q) => q.in('deal_id', ids.slice(i, i + 200)).in('stage_id', steps))))
     for (let i = 0; i < crm.length; i += 200)
       chats.push(...(await all(db, 'crm_chat_events', 'lead_id, at, dir', (q) => q.in('lead_id', crm.slice(i, i + 200)).order('at'))))
+    chats.push(...(await pgChats(db, deals)))
     const dialogs = dialogsOf(deals, byLead(chats))
     out.push({ month, days: monthDays(month).filter((d) => d <= today), deals: cohortDeals({ deals, events, stages, dialogs, groups }) })
   }
@@ -202,6 +215,7 @@ async function analytics(db: any, from: string, fin: any, to?: string) {
     const deals = [...byWindow]
     for (let i = 0; i < extraIds.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('id', extraIds.slice(i, i + 200)))))
     for (let i = 0; i < extraCrm.length; i += 200) deals.push(...(await all(db, 'deals', DEAL, (q) => q.in('crm_id', extraCrm.slice(i, i + 200)))))
+    for (const [id, ms] of byLead(await pgChats(db, deals))) msgs.set(id, ms)
     const dialogs = dialogsOf(deals, msgs)
     const spend = [
       ...adRows.map((r: any) => ({ day: r.day, amount: r.spend, demand_source_id: r.ad?.demand_source_id, converter_id: r.ad?.converter_id })),
