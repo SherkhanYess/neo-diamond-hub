@@ -5,12 +5,18 @@
 export const PROD_CATEGORY = '2'
 export const PG_CATEGORY = 'Производство'
 
+// Наш собственный WhatsApp: в Битриксе он записан вторым номером у части клиентов — по нему не ищем.
+const OWN_PHONES = ['77766708505']
+
 // Битрикс хранит телефоны как попало: 8 701…, +7 (701)…, 701… — Polygram сравнивает цифры.
+// Иностранные номера берём, только если они записаны с кодом страны.
 export function normPhone(v) {
   let d = String(v ?? '').replace(/\D/g, '')
   if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1)
   if (d.length === 10 && d[0] === '7') d = '7' + d
-  return d.length === 11 && d[0] === '7' ? '+' + d : null
+  if (OWN_PHONES.includes(d)) return null
+  if (d.length === 11 && d[0] === '7') return '+' + d
+  return String(v ?? '').trim()[0] === '+' && d.length >= 10 && d.length <= 15 ? '+' + d : null
 }
 
 export function phonesOf(contact) {
@@ -86,4 +92,16 @@ export function parseBitrixEvent(params) {
     dealId: get('data[FIELDS][ID]'),
     token: get('auth[application_token]'),
   }
+}
+
+// Сверка (раз в 5 минут): какие сделки производства догнать, если событие Битрикса потерялось.
+// deal — { ID, STAGE_ID }, log — строка b24_deals (что уже передано) или undefined.
+const HOUR = 3600e3
+export function needSync(deal, log, now = Date.now()) {
+  if (!log) return true
+  if (log.stage_id !== deal.STAGE_ID) return true
+  const age = now - Date.parse(log.updated_at)
+  // Клиента ещё не было в Polygram или тег не встал — пробуем раз в час; карточка не записалась — раз в 6 часов.
+  if (log.tag_stage_id !== deal.STAGE_ID) return age > HOUR
+  return !!log.last_error && age > 6 * HOUR
 }

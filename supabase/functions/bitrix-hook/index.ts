@@ -5,8 +5,9 @@
 // 2) Workflow «Битрикс → карточка» спрашивает здесь поля заказа (POST {deal_id}, X-Hub-Key)
 //    и сохраняет их в список «Заказы Битрикс» в карточке клиента.
 // 3) POST {backfill:true} с x-sync-key — пройти все открытые сделки производства.
+// 4) POST {reconcile:true} с x-sync-key — сверка по расписанию (0068): догнать сделки, чьё событие потерялось.
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { PROD_CATEGORY, PG_CATEGORY, phonesOf, buildCard, cardHash, parseBitrixEvent } from '../_shared/bitrix.js'
+import { PROD_CATEGORY, PG_CATEGORY, phonesOf, buildCard, cardHash, parseBitrixEvent, needSync } from '../_shared/bitrix.js'
 
 const PG = 'https://api.polygram.chat/api'
 const PORTAL = 'neodiamond.bitrix24.kz'
@@ -49,6 +50,29 @@ async function fields() {
   return fieldsCache!
 }
 
+// Токен исходящего вебхука храним отпечатком: сам токен знает только Битрикс.
+async function tokenOk(token: string) {
+  if (!token) return false
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))
+  return [...h].map((b) => b.toString(16).padStart(2, '0')).join('') === Deno.env.get('B24_APP_TOKEN_SHA256')
+}
+
+// Сделки производства, которые сейчас открыты или двигались с запуска связки (18.12.2026).
+const SINCE = '2026-12-18T00:00:00+05:00'
+async function prodDeals(filter: Record<string, unknown>) {
+  const out: any[] = []
+  let last = 0
+  for (;;) {
+    const r = await b24('crm.deal.list', {
+      filter: { CATEGORY_ID: PROD_CATEGORY, ...filter, '>ID': last }, order: { ID: 'ASC' }, start: -1,
+      select: ['ID', 'STAGE_ID', 'MOVED_TIME'],
+    })
+    out.push(...r)
+    if (r.length < 50) return out
+    last = r[r.length - 1].ID
+  }
+}
+
 async function loadDeal(id: string) {
   const deal = await b24('crm.deal.get', { id })
   if (String(deal.CATEGORY_ID) !== PROD_CATEGORY) return { deal, prod: false as const }
@@ -66,9 +90,11 @@ async function syncDeal(db: any, id: string, event: string) {
   const row: Record<string, unknown> = {
     deal_id: Number(id), title: deal.TITLE, stage_id: deal.STAGE_ID, stage_name: stageName,
     last_event: event, last_error: null, updated_at: new Date().toISOString(),
+    // Сумма и дата заказа — для продаж из Polygram (0069): в его API суммы нет.
+    amount: Number(deal.OPPORTUNITY) || null, ordered_at: new Date(deal.DATE_CREATE).toISOString(), phones,
   }
   if (!phones.length) {
-    await db.from('b24_deals').upsert({ ...row, pg_matched: false, last_error: 'у контакта нет телефона +7' })
+    await db.from('b24_deals').upsert({ ...row, pg_matched: false, last_error: 'у контакта нет телефона' })
     return { deal: id, matched: false, reason: 'no_phone' }
   }
 
@@ -86,14 +112,29 @@ async function syncDeal(db: any, id: string, event: string) {
   }
   row.phone = phone
   row.pg_matched = !!phone
+  // Заказ выдан → клиент в «Повторных». Workflow Polygram делает это только там, где есть чат,
+  // а у импортированных клиентов чата ещё нет (владелец 21.12: все купившие — в «Повторных»).
+  if (tagged && deal.STAGE_ID === 'C2:WON' && prev?.tag_stage_id !== 'C2:WON') {
+    const r = await pg('/public/contacts/tag', {
+      match: { field: 'phone', value: phone }, category: 'Повторные продажи', tag: 'Повторный клиент создан', source: 'Битрикс',
+    })
+    if (!r.ok) { tagged = false; row.last_error = `повторные: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}` }
+  }
   if (tagged) row.tag_stage_id = deal.STAGE_ID
 
   // Поля заказа → карточка, только если что-то видимое поменялось.
   const hash = cardHash(card)
   if (phone && prev?.card_hash !== hash) {
-    const r = await pg(`/public/workflows/${Deno.env.get('B24_CARD_WF')}/trigger`, {
-      contact: { phone }, data: { deal_id: String(id) }, request_id: `b24-${id}-${hash}`,
+    const run = (contact: Record<string, string>) => pg(`/public/workflows/${Deno.env.get('B24_CARD_WF')}/trigger`, {
+      contact, data: { deal_id: String(id) }, request_id: `b24-${id}-${hash}`,
     })
+    let r = await run({ phone })
+    // Две карточки с одним номером (импорт + чат): берём ту, где последний чат.
+    if (r.status === 409) {
+      const { data: c } = await db.from('pg_conversations').select('contact_id').in('phone', [phone, phone.slice(1)])
+        .order('first_message_at', { ascending: false }).limit(1).maybeSingle()
+      if (c?.contact_id) r = await run({ id: c.contact_id })
+    }
     if (r.ok) row.card_hash = hash
     else row.last_error = `карточка: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`
   }
@@ -109,7 +150,7 @@ Deno.serve(async (req) => {
   // Исходящий вебхук Битрикса.
   if (type.includes('application/x-www-form-urlencoded')) {
     const ev = parseBitrixEvent(new URLSearchParams(await req.text()))
-    if (!ev.token || ev.token !== Deno.env.get('B24_APP_TOKEN')) return json({ error: 'forbidden' }, 403)
+    if (!(await tokenOk(ev.token))) return json({ error: 'forbidden' }, 403)
     if (!ev.dealId || !/^ONCRMDEAL(ADD|UPDATE)$/.test(ev.event)) return json({ ok: true, ignored: ev.event })
     try {
       return json(await syncDeal(db, ev.dealId, ev.event))
@@ -149,6 +190,23 @@ Deno.serve(async (req) => {
       try { out.push(await syncDeal(db, id, 'BACKFILL')) } catch (e) { out.push({ deal: id, error: String(e) }) }
     }
     return json({ total: ids.length, matched: out.filter((o: any) => o.matched).length, results: out })
+  }
+  // Сверка по расписанию. Порядок — по времени сдвига: у клиента один тег, побеждает последний заказ.
+  if (b.reconcile) {
+    if (req.headers.get('x-sync-key') !== Deno.env.get('SYNC_KEY')) return json({ error: 'forbidden' }, 403)
+    const found = [...(await prodDeals({ STAGE_SEMANTIC_ID: 'P' })), ...(await prodDeals({ '>=MOVED_TIME': SINCE }))]
+    const deals = [...new Map(found.map((d) => [String(d.ID), d])).values()]
+    const { data: logs, error } = await db.from('b24_deals').select('deal_id, stage_id, tag_stage_id, last_error, updated_at').in('deal_id', deals.map((d) => Number(d.ID)))
+    if (error) throw new Error(`b24_deals: ${error.message}`)
+    const byId = new Map((logs ?? []).map((l: any) => [String(l.deal_id), l]))
+    const todo = deals.filter((d) => needSync(d, byId.get(String(d.ID)))).sort((x, y) => Date.parse(x.MOVED_TIME) - Date.parse(y.MOVED_TIME))
+    const out = []
+    const t0 = Date.now()
+    for (const d of todo) {
+      if (Date.now() - t0 > 90e3) break // остаток заберёт следующий запуск
+      try { out.push(await syncDeal(db, String(d.ID), 'RECONCILE')) } catch (e) { out.push({ deal: d.ID, error: String(e) }) }
+    }
+    return json({ total: deals.length, todo: todo.length, done: out.length, results: out })
   }
   return json({ error: 'unknown request' }, 400)
 })
