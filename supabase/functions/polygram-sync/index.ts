@@ -6,7 +6,7 @@
 //      (POST /public/workflows/{id}/trigger). Сценарий сам смотрит текущий этап-тег и не двигает назад.
 // Auth: заголовок x-sync-key = SYNC_KEY (pg_cron каждые 2 минуты). Настройки — integrations.key = 'polygram'.
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages, directLead } from '../_shared/analytics/polygramHub.js'
+import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages, directLead, repeatMarks, REPEAT_CATEGORY } from '../_shared/analytics/polygramHub.js'
 import { parseInquiry } from '../_shared/inquiry.js'
 import { apiMessageRow } from '../_shared/analytics/polygram.js'
 
@@ -181,32 +181,39 @@ const BRANDS = { neodiamond: '20000000-0000-0000-0000-000000000001', taena: '200
 async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) {
   const ic = cfg.inquiries
   if (!ic?.enabled || !ic.since) return null
-  const out = { created: 0, codes: 0, stats: 0, twins: 0, errors: [] as string[] }
+  const out: any = { created: 0, codes: 0, stats: 0, twins: 0, errors: [] as string[] }
   // Новые: не найдена сделка amo, строки ещё нет.
-  const { data: convs, error } = await db
+  // WhatsApp: диалог без сделки amo. Директ (с ic.direct_since): каждый диалог Instagram — своя строка,
+  // сделка Директа из amo, если есть, перестаёт считаться (deal_superseded, 0073).
+  const q = (channel: string, how: string[], since: string) => db
     .from('pg_conversations')
     .select('*')
     .eq('started', true)
     .eq('started_by', 'customer')
-    .eq('match_how', 'not_found')
+    .in('match_how', how)
     .is('lead_id', null)
-    .ilike('channel_type', 'whatsapp')
-    .gte('received_at', ic.since)
+    .ilike('channel_type', channel)
+    .gte('received_at', since)
     .limit(200)
+  const [wa, ig] = await Promise.all([q('whatsapp', ['not_found'], ic.since), ic.direct_since ? q('instagram', ['skip_channel'], ic.direct_since) : Promise.resolve({ data: [], error: null })])
+  const convs = [...(wa.data ?? []), ...(ig.data ?? [])]
+  const error = wa.error ?? ig.error
   if (error) throw new Error(`pg_conversations: ${error.message}`)
   const ids = (convs ?? []).map((c: any) => c.conversation_id)
   const have = new Set<string>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await db.from('deals').select('pg_conversation_id').in('pg_conversation_id', ids.slice(i, i + 200))
+    const { data } = await db.from('deals').select('pg_conversation_id').like('crm_id', 'pg:%').in('pg_conversation_id', ids.slice(i, i + 200))
     for (const d of data ?? []) have.add(d.pg_conversation_id)
   }
   for (const c of (convs ?? []).filter((x: any) => !have.has(x.conversation_id))) {
     try {
+      if (/instagram/i.test(c.channel_type ?? '') && Date.parse(c.first_message_at ?? c.received_at) < Date.parse(ic.direct_since)) continue
       const { data: msgs } = await db.from('pg_messages').select('at, dir, bot').eq('conversation_id', c.conversation_id).order('at').limit(2000)
       const { inquiry, ...deal } = inquiryDeal(c, msgs ?? [], parseInquiry, BRANDS) as any
       const { error: e } = await db.from('deals').insert(deal)
       if (e) throw new Error(`deals: ${e.message}`)
       out.created++
+      if (/instagram/i.test(c.channel_type ?? '')) out.direct = (out.direct ?? 0) + (await supersedeDirect(db, c, deal.crm_id))
       if (inquiry?.code && inquiry.kind !== 'none') {
         const { error: qe } = await db.from('crm_inquiries').upsert(
           { pg_conversation_id: c.conversation_id, lead_id: null, at: deal.created_at, channel: 'whatsapp', ...inquiry },
@@ -224,6 +231,7 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
     .from('deals')
     .select('id, pg_conversation_id, wa_phone, created_at, is_ignored, first_reply_at, reply_at, dialog_at, first_in_at, bot_reply_at')
     .not('pg_conversation_id', 'is', null)
+    .like('crm_id', 'pg:%')
     .eq('is_ignored', false)
     .gte('created_at', new Date(Date.now() - 7 * 86400e3).toISOString())
   for (const r of rows ?? []) {
@@ -300,8 +308,16 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     convs.push(...(data ?? []))
   }
   // Директ: хаб не пишет сделку в диалог Instagram — находим её по времени первого сообщения.
+  const igPg = new Set<string>()
+  {
+    const ids = convs.filter((c) => c.channel_type === 'INSTAGRAM').map((c) => 'pg:' + c.conversation_id)
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await db.from('deals').select('crm_id').in('crm_id', ids.slice(i, i + 200))
+      for (const d of data ?? []) igPg.add(d.crm_id.slice(3))
+    }
+  }
   for (const c of convs) {
-    if (c.lead_id || c.channel_type !== 'INSTAGRAM' || c.started_by !== 'customer') continue
+    if (c.lead_id || c.channel_type !== 'INSTAGRAM' || c.started_by !== 'customer' || igPg.has(c.conversation_id)) continue
     const t = Date.parse(c.first_inbound_at ?? c.first_message_at ?? '')
     if (!t) continue
     const { data } = await db.from('crm_lead_first_in').select('lead_id, at, origin')
@@ -311,10 +327,10 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
   const pgDeals = new Map<string, string>()
   const convIds = convs.map((c) => c.conversation_id)
   for (let i = 0; i < convIds.length; i += 200) {
-    const { data } = await db.from('deals').select('crm_id, pg_conversation_id').eq('is_ignored', false).in('pg_conversation_id', convIds.slice(i, i + 200))
+    const { data } = await db.from('deals').select('crm_id, pg_conversation_id').eq('is_ignored', false).like('crm_id', 'pg:%').in('pg_conversation_id', convIds.slice(i, i + 200))
     for (const d of data ?? []) pgDeals.set(d.pg_conversation_id, d.crm_id)
   }
-  const out = { new: 0, relinked: 0, amo: 0, pg: 0, none: 0, created: 0, pg_events: 0, sales: null as any }
+  const out: any = { new: 0, relinked: 0, amo: 0, pg: 0, none: 0, created: 0, pg_events: 0, sales: null as any }
   // Встреча или продажа у клиента, с которым переписку начали мы (он позвонил или пришёл): заводим обращение.
   const isDeal = (r: any) => ['Встреча назначена', 'Встреча состоялась', 'Продажа'].includes(r.stage_name)
   for (const r of stageMarks(todo, convs, pgDeals).filter((x: any) => !x.lead_id && !x.pg_crm_id && isDeal(x))) {
@@ -327,7 +343,10 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     pgDeals.set(c.conversation_id, deal.crm_id)
     out.created++
   }
-  const rows = stageMarks(todo, convs, pgDeals).filter((r: any) => !linked.has(r.event_id) || r.lead_id || r.pg_crm_id)
+  // Повторные продажи: заходы постоянного клиента — свои строки 'pgr:…' (0074).
+  const repeat = await repeatRows(db, events.filter((e) => e.category === REPEAT_CATEGORY), linked, convs)
+  out.repeat = repeat.created
+  const rows = [...repeat.marks, ...stageMarks(todo, convs, pgDeals)].filter((r: any) => !linked.has(r.event_id) || r.lead_id || r.pg_crm_id)
   if (rows.length) {
     const { error } = await db.from('pg_stage_marks').upsert(rows, { onConflict: 'event_id' })
     if (error) throw new Error(`pg_stage_marks: ${error.message}`)
@@ -363,10 +382,85 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
     }
     await db.from('pg_stage_marks').update({ applied_at: new Date().toISOString() }).in('event_id', pend.map((p: any) => p.event_id))
   }
+  // Директ: отметки заменённых сделок amo — на строку Polygram (0073).
+  const { data: relinked } = await db.rpc('relink_superseded_marks')
+  out.relinked += relinked ?? 0
+  const { data: carried } = await db.rpc('carry_superseded')
+  out.carried = carried ?? 0
   // Продажи: тег «Сделка успешна», сумма — из заказа Битрикса (0069).
   const { data: sales, error: sErr } = await db.rpc('sync_pg_sales')
   if (sErr) throw new Error(`sync_pg_sales: ${sErr.message}`)
   out.sales = sales
+  return out
+}
+
+
+// Заходы постоянных клиентов (0074): отметки «Повторных продаж» → строки 'pgr:<контакт>:<дата>'.
+async function repeatRows(db: SupabaseClient, evs: any[], linked: Map<string, boolean>, convs: any[]) {
+  const fresh = evs.filter((e) => !linked.has(e.id))
+  const contacts = [...new Set(fresh.map((e) => e.contact_id).filter(Boolean))]
+  const marks: any[] = []
+  let created = 0
+  for (const cid of contacts) {
+    const { data: rows } = await db.from('deals').select('crm_id, created_at, sale_at').like('crm_id', `pgr:${cid}:%`).order('created_at')
+    const { data: closes } = await db.from('pg_events').select('occurred_at').eq('type', 'tag.added').eq('contact_id', cid).eq('payload->>category', REPEAT_CATEGORY).eq('payload->>tag', 'Закрыто не реализовано')
+    const cycles = (rows ?? []).map((r: any) => ({ crm_id: r.crm_id, created_at: new Date(r.created_at).toISOString(), closed: !!r.sale_at || (closes ?? []).some((c: any) => c.occurred_at >= r.created_at) }))
+    const all = evs.filter((e) => e.contact_id === cid)
+    const r = repeatMarks(cid, all, cycles)
+    for (const c of r.created) {
+      const conv = convs.filter((x) => x.contact_id === cid).sort((a, b) => String(b.first_message_at).localeCompare(String(a.first_message_at)))[0]
+      const { error } = await db.from('deals').upsert({
+        crm_id: c.crm_id, pg_contact_id: cid, pg_conversation_id: conv?.conversation_id ?? null, brand_id: BRANDS.neodiamond,
+        created_at: c.created_at, utm_source: 'none', utm_medium: 'repeat', wa_phone: conv?.phone ?? null,
+        is_repeat: true, is_unique: true, is_ignored: false,
+      }, { onConflict: 'crm_id', ignoreDuplicates: true })
+      if (error) throw new Error(`deals pgr: ${error.message}`)
+      created++
+    }
+    marks.push(...r.marks.filter((m: any) => !linked.has(m.event_id)))
+  }
+  return { marks, created }
+}
+
+// Сделка Директа из amo по тому же первому сообщению (±30 с) — больше не считается: обращение теперь из Polygram.
+async function supersedeDirect(db: SupabaseClient, c: any, by: string) {
+  const t = Date.parse(c.first_inbound_at ?? c.first_message_at ?? '')
+  if (!t) return 0
+  const { data } = await db.from('crm_lead_first_in').select('lead_id, at, origin').gte('at', new Date(t - 60e3).toISOString()).lte('at', new Date(t + 60e3).toISOString())
+  const lead = directLead(c, data ?? [])
+  if (!lead) return 0
+  await db.from('deal_superseded').upsert({ crm_id: String(lead), by_crm_id: by }, { onConflict: 'crm_id' })
+  await db.from('deals').update({ is_ignored: true }).eq('crm_id', String(lead))
+  return 1
+}
+
+// ------------------------------------------------------------------ 5. ответственный за диалог (0072)
+// Менеджер в хабе — на кого назначен чат в Polygram. Публичный API отдаёт его в диалоге; читаем диалоги
+// сделок за 45 дней не чаще раза в 3 часа на диалог, порциями.
+const ASSIGNEE_BATCH = 40
+async function assignees(db: SupabaseClient, api: Call) {
+  const since = new Date(Date.now() - 45 * 86400e3).toISOString()
+  const stale = new Date(Date.now() - 3 * 3600e3).toISOString()
+  const { data: convs, error } = await db
+    .from('pg_conversations')
+    .select('conversation_id, contact_id, assignee')
+    .gte('first_message_at', since)
+    .or(`assignee_at.is.null,assignee_at.lt.${stale}`)
+    .order('assignee_at', { ascending: true, nullsFirst: true })
+    .limit(ASSIGNEE_BATCH)
+  if (error) throw new Error(`pg_conversations: ${error.message}`)
+  const out = { checked: 0, changed: 0 }
+  for (const c of convs ?? []) {
+    const r = await api('GET', `/public/conversations/${c.conversation_id}`)
+    if (!r.ok) continue
+    out.checked++
+    const name = r.data?.assignee?.name ?? null
+    await db.from('pg_conversations').update({ assignee: name, assignee_at: new Date().toISOString() }).eq('conversation_id', c.conversation_id)
+    if (name !== c.assignee && c.contact_id) {
+      await db.rpc('touch_pg_contact', { p_contact: c.contact_id })
+      out.changed++
+    }
+  }
   return out
 }
 
@@ -385,7 +479,7 @@ Deno.serve(async (req) => {
   const stats: Record<string, unknown> = {}
   const problems: string[] = []
   const state = integ.state ?? {}
-  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries], ['marks', marks]] as const) {
+  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries], ['marks', marks], ['assignees', (d: any, a: any) => assignees(d, a)]] as const) {
     try {
       stats[name] = await fn(db, api, cfg, state)
     } catch (e) {

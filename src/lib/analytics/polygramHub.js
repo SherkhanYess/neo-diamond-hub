@@ -106,7 +106,8 @@ export function chatStats(messages) {
  */
 export function inquiryDeal(conv, messages, parse, brands) {
   const text = conv.ad_id ? `Реклама WhatsApp (Polygram) · ad_id: ${conv.ad_id}` : conv.first_text ?? ''
-  const r = parse(text, 'whatsapp')
+  // Директ (владелец 22.12.2026): обращения Instagram — тоже из Polygram, без кода → «Директ».
+  const r = parse(text, /instagram/i.test(conv.channel_type ?? '') ? 'direct' : 'whatsapp')
   const u = r.utm ?? {}
   return {
     crm_id: `pg:${conv.conversation_id}`,
@@ -200,4 +201,59 @@ export function ladderStages(stageName, stages) {
   return stages
     .filter((s) => s.sort_order <= top.sort_order && s.sort_order >= 2 && !s.is_sale && s.name !== 'Продажа')
     .map((s) => s.name)
+}
+
+// ── Карточка клиента из сценария Polygram (0072, владелец 22.12.2026) ──────────────────────────────────
+// Сценарий на тег этапа шлёт поля карточки и сотрудника. Пустая переменная приходит своим именем
+// («$contact.custom.povod») или пустой строкой — это «не заполнено».
+const blank = (v) => {
+  const s = String(v ?? '').trim()
+  return !s || s.startsWith('$') || s === 'null' ? null : s.slice(0, 200)
+}
+export function cardPayload(b = {}) {
+  const contact_id = blank(b.contact_id)
+  if (!contact_id || !/^[a-z0-9]{10,40}$/i.test(contact_id)) return null
+  return {
+    contact_id,
+    conversation_id: blank(b.conversation_id),
+    tag: blank(b.tag),
+    actor: blank(b.actor),
+    card: { city: blank(b.city), qual_when: blank(b.qual_when), povod: blank(b.povod) },
+  }
+}
+
+// ── Повторные продажи (владелец 22.12.2026: «бери из Polygram») ─────────────────────────────────────────
+// Постоянный клиент пишет в тот же чат, что и в первый раз, поэтому каждый заход — своя строка хаба
+// 'pgr:<контакт>:<дата первого этапа>' (is_repeat). Заход открыт, пока нет продажи или «Закрыто не реализовано».
+export const REPEAT_CATEGORY = 'Повторные продажи'
+export const REPEAT_CLOSE = 'Закрыто не реализовано'
+const almatyDate = (iso) => new Date(Date.parse(iso) + 5 * 3600e3).toISOString().slice(0, 10)
+/**
+ * events — tag.added категории «Повторные продажи» одного контакта ({ id, tag, at }), cycles — уже заведённые
+ * заходы { crm_id, created_at, closed } по возрастанию. Отдаёт отметки этапов с crm_id захода и новые заходы.
+ */
+export function repeatMarks(contactId, events, cycles) {
+  const list = cycles.map((c) => ({ ...c }))
+  const marks = []
+  const created = []
+  for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) {
+    let open = [...list].reverse().find((c) => !c.closed && c.created_at <= e.at)
+    if (e.tag === REPEAT_CLOSE || e.tag === 'Сделка успешна') {
+      if (!open && e.tag === REPEAT_CLOSE) continue
+    }
+    if (!TAG_STAGE[e.tag] && e.tag !== REPEAT_CLOSE) continue
+    if (!open) {
+      const id = `pgr:${contactId}:${almatyDate(e.at)}`
+      // Повторный прогон тех же событий: заход уже заведён — это он.
+      open = list.find((c) => c.crm_id === id && !c.closed)
+      if (!open) {
+        open = { crm_id: list.some((c) => c.crm_id === id) ? `${id}-${e.at.slice(11, 16).replace(':', '')}` : id, created_at: e.at, closed: false }
+        list.push(open)
+        created.push(open)
+      }
+    }
+    if (TAG_STAGE[e.tag]) marks.push({ event_id: e.id, contact_id: contactId, tag: e.tag, stage_name: TAG_STAGE[e.tag], at: markAt(e.at), backfill: false, lead_id: null, pg_crm_id: open.crm_id })
+    if (e.tag === REPEAT_CLOSE || e.tag === 'Сделка успешна') open.closed = true
+  }
+  return { marks, created }
 }

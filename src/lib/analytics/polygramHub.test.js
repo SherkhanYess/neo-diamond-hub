@@ -98,6 +98,10 @@ describe('строка обращения из Polygram', () => {
     const d = inquiryDeal({ ...base, ad_id: '120248300912260292', click_id: 'clid1' }, [], parseInquiry, brands)
     expect(d).toMatchObject({ utm_source: 'instagram', utm_medium: 'ctwa', ad_id: '120248300912260292', ctwa_clid: 'clid1' })
   })
+  it('Директ без кода → instagram / direct', () => {
+    const d = inquiryDeal({ ...base, channel_type: 'INSTAGRAM', first_text: 'Здравствуйте, сколько стоит?' }, [], parseInquiry, brands)
+    expect(d).toMatchObject({ utm_source: 'instagram', utm_medium: 'direct', crm_id: 'pg:' + base.conversation_id })
+  })
   it('без кода → «Без источника / WhatsApp»', () => {
     const d = inquiryDeal({ ...base, first_text: 'Здравствуйте! Хочу подобрать подарок' }, [], parseInquiry, brands)
     expect(d).toMatchObject({ utm_source: 'none', utm_medium: 'whatsapp', ad_id: null })
@@ -153,5 +157,50 @@ describe('этапы из тегов Polygram', () => {
     expect(ladderStages('Встреча состоялась', st)).toEqual(['Квалифицирован', 'Встреча назначена', 'Встреча состоялась'])
     expect(ladderStages('Продажа', st)).toEqual(['Квалифицирован', 'Встреча назначена', 'Встреча состоялась'])
     expect(TAG_STAGE['Сделка успешна']).toBe('Продажа')
+  })
+})
+
+import { cardPayload } from './polygramHub.js'
+describe('карточка из сценария Polygram', () => {
+  it('пустые переменные — не заполнено, остальное как есть', () => {
+    const r = cardPayload({ contact_id: 'cmxk9upu602840f32hbatophm', conversation_id: '$conversation.id', tag: 'Квалификация пройдена', actor: '$me.name', city: 'Алматы', qual_when: '', povod: '$contact.custom.povod' })
+    expect(r).toEqual({ contact_id: 'cmxk9upu602840f32hbatophm', conversation_id: null, tag: 'Квалификация пройдена', actor: null, card: { city: 'Алматы', qual_when: null, povod: null } })
+  })
+  it('без контакта или с чужим id — отказ', () => {
+    expect(cardPayload({})).toBe(null)
+    expect(cardPayload({ contact_id: "x'; drop" })).toBe(null)
+  })
+})
+
+import { repeatMarks } from './polygramHub.js'
+describe('повторные продажи: заходы постоянного клиента', () => {
+  const e = (id, tag, at) => ({ id, tag, at })
+  it('квал → встреча → продажа — один заход; после продажи новый квал — второй заход', () => {
+    const r = repeatMarks('c1', [
+      e('1', 'Повторный клиент создан', '2026-12-18T10:00:00Z'),
+      e('2', 'Квалификация пройдена', '2026-12-22T06:00:00Z'),
+      e('3', 'Встреча проведена', '2026-12-23T08:00:00Z'),
+      e('4', 'Сделка успешна', '2026-12-23T09:00:00Z'),
+      e('5', 'Квалификация пройдена', '2027-01-15T07:00:00Z'),
+    ], [])
+    expect(r.created.map((c) => c.crm_id)).toEqual(['pgr:c1:2026-12-22', 'pgr:c1:2027-01-15'])
+    expect(r.marks.map((m) => [m.event_id, m.stage_name, m.pg_crm_id])).toEqual([
+      ['2', 'Квалифицирован', 'pgr:c1:2026-12-22'],
+      ['3', 'Встреча состоялась', 'pgr:c1:2026-12-22'],
+      ['4', 'Продажа', 'pgr:c1:2026-12-22'],
+      ['5', 'Квалифицирован', 'pgr:c1:2027-01-15'],
+    ])
+  })
+  it('открытый заход продолжается; «Закрыто» без захода ничего не создаёт', () => {
+    const r = repeatMarks('c2', [e('9', 'Закрыто не реализовано', '2026-12-21T10:00:00Z'), e('10', 'Встреча назначена', '2026-12-24T10:00:00Z')], [{ crm_id: 'pgr:c2:2026-12-22', created_at: '2026-12-22T05:00:00Z', closed: false }])
+    expect(r.created).toEqual([])
+    expect(r.marks.map((m) => m.pg_crm_id)).toEqual(['pgr:c2:2026-12-22'])
+  })
+  it('повторный прогон тех же событий не заводит заход второй раз', () => {
+    const ev = [e('2', 'Квалификация пройдена', '2026-12-22T06:00:00Z')]
+    const first = repeatMarks('c3', ev, [])
+    const again = repeatMarks('c3', ev, first.created.map((c) => ({ ...c, created_at: c.created_at })))
+    expect(again.created).toEqual([])
+    expect(again.marks[0].pg_crm_id).toBe(first.created[0].crm_id)
   })
 })
