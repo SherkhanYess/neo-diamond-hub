@@ -18,15 +18,26 @@ const LOST = 143
 
 const digits = (s) => String(s ?? '').replace(/\D/g, '')
 
-/** Номер WhatsApp канала из названия «WhatsApp: +7 776 670 8505» → '77766708505'. */
-export function channelNumber(name) {
+/**
+ * Номера WhatsApp каналов Polygram, у которых в названии нет цифр. Астану подключили 17.12.2026 как «WA Astana»:
+ * без этой таблицы её сделкам ставился номер Алматы — и события Meta уходили в набор данных Алматы.
+ */
+export const CHANNEL_NUMBERS = {
+  byId: { cmxjbb6yi026rh232ojprrnk0: '77766708505', cmxrom3wy04eitf326bfyf112: '77776908505' },
+  byName: { 'wa astana': '77776908505', 'whatsapp: almaty': '77766708505' },
+}
+
+/** Номер WhatsApp канала: по id, из названия «WhatsApp: +7 776 670 8505» или по таблице названий → '77766708505'. */
+export function channelNumber(name, id) {
+  if (id && CHANNEL_NUMBERS.byId[id]) return CHANNEL_NUMBERS.byId[id]
   const d = digits(name)
-  return d.length >= 10 ? d : null
+  if (d.length >= 10) return d
+  return CHANNEL_NUMBERS.byName[String(name ?? '').trim().toLowerCase()] ?? null
 }
 
 /** Тег номера в сделке — как ставил Kelesu: '+77766708505'. */
-export function phoneTag(channelName) {
-  const n = channelNumber(channelName)
+export function phoneTag(channelName, channelId) {
+  const n = channelNumber(channelName, channelId)
   return n ? `+${n}` : null
 }
 
@@ -34,9 +45,9 @@ export function phoneTag(channelName) {
  * origin для crm_chat_events: 'polygram.wa.77766708505' — номер нужен, чтобы знать шоурум
  * (siteClick.showroomOf) и канал (inquiry.channelOf: всё, что не Директ, — WhatsApp).
  */
-export function originOf(channelType, channelName) {
+export function originOf(channelType, channelName, channelId) {
   const t = String(channelType ?? '').toUpperCase()
-  if (t === 'WHATSAPP') return `polygram.wa.${channelNumber(channelName) ?? 'unknown'}`
+  if (t === 'WHATSAPP') return `polygram.wa.${channelNumber(channelName, channelId) ?? 'unknown'}`
   if (t === 'INSTAGRAM') return 'polygram.instagram'
   return `polygram.${t.toLowerCase() || 'unknown'}`
 }
@@ -160,7 +171,7 @@ export function convPlan(lead, conv, parse, attributable) {
     if (attributable(r.kind)) text = conv.first_text
   }
   if (text) set[FIELDS.code] = text
-  const tag = phoneTag(conv.channel_name)
+  const tag = phoneTag(conv.channel_name, conv.channel_id)
   const has = (lead?._embedded?.tags || []).some((t) => String(t.name).replace(/\s/g, '') === tag)
   return { set, tag: tag && !has ? tag : null }
 }

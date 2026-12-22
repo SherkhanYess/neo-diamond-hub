@@ -3,8 +3,17 @@
 //   { contact_id, conversation_id, tag, actor: $me.name, city, qual_when, povod } ($contact.custom.*).
 // Пишем pg_cards (только заполненные поля — пустое не стирает), кто поставил тег (pg_tag_actors),
 // ответственного за диалог (API Polygram) и перечитываем сделки контакта — триггер deals_pg_card.
+//
+// 0075 (23.12.2026): ответ функции Polygram сохраняет в поля карточки («Сохранить из ответа»):
+//   • action = 'fill' — сценарий «Хаб: источник в карточку»: { set: { konverter, istochnik, gorod_zakaza } } —
+//     только в пустые поля (pgCard.fillResponse); больше ничего не делаем;
+//   • форма на «Квалификация пройдена» прислала город, срок и повод — возвращаем их же в set, чтобы
+//     Polygram записал выбор менеджера в карточку;
+//   • форма на «Встреча назначена» прислала meeting_date и meeting_time — pg_meetings + set
+//     { vremya_vstrechi: дата, vstrecha: «25.12.2026 в 15:30» }.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { cardPayload } from '../_shared/analytics/polygramHub.js'
+import { fillResponse, meetingPayload } from '../_shared/analytics/pgCard.js'
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 function safeEqual(a: string, b: string) {
@@ -20,6 +29,7 @@ Deno.serve(async (req) => {
   if (!key || !safeEqual(req.headers.get('x-hub-key') ?? '', key)) return json({ error: 'forbidden' }, 403)
   let body: any = {}
   try { body = await req.json() } catch { /* пусто */ }
+  if (body?.action === 'fill') return json(fillResponse(body))
   const p = cardPayload(body)
   if (!p) return json({ error: 'contact_id' }, 400)
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
@@ -42,6 +52,21 @@ Deno.serve(async (req) => {
       await db.from('pg_conversations').update({ assignee: c?.assignee?.name ?? null, assignee_at: new Date().toISOString() }).eq('conversation_id', conv)
     }
   }
+  const set: Record<string, string> = {}
+  if (body?.form === 'qual') {
+    if (p.card.city) set.gorod_zakaza = p.card.city
+    if (p.card.qual_when) set.kogda_nuzhno = p.card.qual_when
+    if (p.card.povod) set.povod = p.card.povod
+  }
+  const mt = meetingPayload(body ?? {})
+  if (mt) {
+    const { error } = await db.from('pg_meetings').insert({
+      contact_id: p.contact_id, conversation_id: p.conversation_id, meeting_at: mt.at, category: body.category ?? null, actor: p.actor,
+    })
+    if (error) return json({ error: error.message }, 500)
+    set.vremya_vstrechi = mt.date
+    set.vstrecha = mt.label
+  }
   const { data: touched } = await db.rpc('touch_pg_contact', { p_contact: p.contact_id })
-  return json({ ok: true, fields: Object.keys(filled), deals: touched ?? 0 })
+  return json({ ok: true, fields: Object.keys(filled), deals: touched ?? 0, set })
 })

@@ -11,6 +11,12 @@ describe('номер и origin', () => {
     expect(channelNumber('WhatsApp: +7 776 670 8505')).toBe('77766708505')
     expect(phoneTag('WhatsApp: +7 776 670 8505')).toBe('+77766708505')
     expect(channelNumber('Neo Diamond')).toBe(null)
+    // Номер Астаны в Polygram назван «WA Astana» без цифр (с 17.12.2026): номер — по id или названию канала.
+    expect(channelNumber('WA Astana')).toBe('77776908505')
+    expect(phoneTag('WA Astana')).toBe('+77776908505')
+    expect(channelNumber('Любое имя', 'cmxrom3wy04eitf326bfyf112')).toBe('77776908505')
+    expect(channelNumber('WhatsApp: Almaty', 'cmxjbb6yi026rh232ojprrnk0')).toBe('77766708505')
+    expect(originOf('WHATSAPP', 'WA Astana')).toBe('polygram.wa.77776908505')
   })
   it('origin WhatsApp с номером → Алматы, канал WhatsApp', () => {
     const o = originOf('WHATSAPP', 'WhatsApp: +7 776 670 8505')

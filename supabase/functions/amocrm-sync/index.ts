@@ -929,7 +929,7 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
     const { data: msgs } = await db.from('pg_messages').select('*').is('stored_at', null).order('received_at').limit(500)
     if (!msgs?.length) break
     const cids = [...new Set(msgs.map((m: any) => m.conversation_id))]
-    const { data: cv } = await db.from('pg_conversations').select('conversation_id, lead_id, match_how, channel_type, channel_name').in('conversation_id', cids)
+    const { data: cv } = await db.from('pg_conversations').select('conversation_id, lead_id, match_how, channel_type, channel_name, channel_id').in('conversation_id', cids)
     const byId = new Map((cv ?? []).map((x: any) => [x.conversation_id, x]))
     const rows: any[] = []
     const done: string[] = []
@@ -938,7 +938,7 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
       if (!c || (!c.lead_id && !['skip_channel', 'not_found'].includes(c.match_how))) continue // ещё ищем сделку
       done.push(m.message_id)
       if (!c.lead_id) continue
-      rows.push({ id: `pg:${m.message_id}`, lead_id: c.lead_id, at: m.at, dir: m.dir, origin: originOf(c.channel_type, c.channel_name), bot: m.dir === 'out' ? !!m.bot : null })
+      rows.push({ id: `pg:${m.message_id}`, lead_id: c.lead_id, at: m.at, dir: m.dir, origin: originOf(c.channel_type, c.channel_name, c.channel_id), bot: m.dir === 'out' ? !!m.bot : null })
     }
     if (rows.length) {
       const { error: e1 } = await db.from('crm_chat_events').upsert(rows, { onConflict: 'id' })

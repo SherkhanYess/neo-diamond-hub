@@ -7,8 +7,9 @@
 // Auth: заголовок x-sync-key = SYNC_KEY (pg_cron каждые 2 минуты). Настройки — integrations.key = 'polygram'.
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { messageGaps, dialogDue, triggerBody, inquiryDeal, chatStats, stageMarks, ladderStages, directLead, repeatMarks, REPEAT_CATEGORY } from '../_shared/analytics/polygramHub.js'
-import { parseInquiry } from '../_shared/inquiry.js'
+import { parseInquiry, ENTRIES } from '../_shared/inquiry.js'
 import { apiMessageRow } from '../_shared/analytics/polygram.js'
+import { cardFill } from '../_shared/analytics/pgCard.js'
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -468,6 +469,92 @@ async function assignees(db: SupabaseClient, api: Call) {
   return out
 }
 
+// ------------------------------------------------------------------ 6. источник в карточку Polygram (0075)
+// Kelesu/хаб писали источник в сделку amo; в карточке Polygram «Конвертер» никто не заполнял (аудит 23.12.2026).
+// Обращение старше 15 минут (хаб успел разобрать код и объявление) → сценарий cfg.cards.workflow_id с данными;
+// сценарий шлёт их в polygram-card с текущими значениями полей и пишет ответ — только в пустые поля.
+const CARDS_PER_RUN = 40
+async function cardFills(db: SupabaseClient, api: Call, cfg: any, _state: any) {
+  const cc = cfg.cards
+  if (!cc?.enabled || !cc.workflow_id || !cc.since) return null
+  const ripe = new Date(Date.now() - 15 * 60e3).toISOString()
+  const { data: convs, error } = await db
+    .from('pg_conversations')
+    .select('conversation_id, contact_id, channel_type, channel_name, channel_id, ad_id, lead_id, first_text, first_message_at')
+    .eq('started', true)
+    .eq('started_by', 'customer')
+    .gte('first_message_at', cc.since)
+    .lte('received_at', ripe)
+    .not('contact_id', 'is', null)
+    .order('first_message_at', { ascending: false })
+    .limit(1500)
+  if (error) throw new Error(`pg_conversations: ${error.message}`)
+  const ids = (convs ?? []).map((c: any) => c.conversation_id)
+  const done = new Set<string>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await db.from('pg_card_fills').select('conversation_id, triggered_at, attempts, claimed_at').in('conversation_id', ids.slice(i, i + 200))
+    for (const f of data ?? []) {
+      if (f.triggered_at || f.attempts >= 5 || Date.now() - Date.parse(f.claimed_at) < 10 * 60e3) done.add(f.conversation_id)
+    }
+  }
+  const todo = (convs ?? []).filter((c: any) => !done.has(c.conversation_id))
+  const { data: cvs } = await db.from('converters').select('id, name')
+  const convName = new Map((cvs ?? []).map((x: any) => [x.id, x.name]))
+  const out = { candidates: todo.length, triggered: 0, skipped: 0, waiting: 0, errors: [] as string[] }
+  for (const c of todo) {
+    if (out.triggered + out.errors.length >= CARDS_PER_RUN) break
+    try {
+      const or = [`pg_conversation_id.eq.${c.conversation_id}`, ...(c.lead_id ? [`crm_id.eq.${c.lead_id}`] : [])].join(',')
+      const { data: ds } = await db.from('deals').select('crm_id, is_ignored, converter_id, ad_id, utm_source, utm_medium, utm_campaign, utm_content').or(or)
+      const deal = (ds ?? []).sort((a: any, b: any) => Number(!!a.is_ignored) - Number(!!b.is_ignored))[0] ?? null
+      if (!deal && Date.now() - Date.parse(c.first_message_at) < 3 * 3600e3) {
+        out.waiting++
+        continue
+      }
+      const adId = deal?.ad_id ?? c.ad_id ?? null
+      let adName: string | null = null
+      if (adId) {
+        const { data: ad } = await db.from('ad_entities').select('name').eq('external_id', String(adId)).limit(1)
+        adName = ad?.[0]?.name ?? null
+      }
+      const converterName = deal?.converter_id ? convName.get(deal.converter_id) ?? null : null
+      let firstText = c.first_text ?? null
+      if (!adId && !firstText && (!converterName || converterName === 'WhatsApp') && /whatsapp/i.test(c.channel_type ?? '')) {
+        const r = await api('GET', `/public/conversations/${c.conversation_id}/messages?limit=10`)
+        firstText = (r.data?.items ?? []).find((m: any) => m.direction === 'inbound' && m.text)?.text ?? null
+      }
+      const payload = cardFill({
+        channelType: c.channel_type, channelName: c.channel_name, channelId: c.channel_id, converterName, adId, adName,
+        utmSource: deal?.utm_source, utmMedium: deal?.utm_medium, utmCampaign: deal?.utm_campaign, utmContent: deal?.utm_content,
+        firstText, entries: ENTRIES,
+      })
+      const claim = { conversation_id: c.conversation_id, contact_id: c.contact_id, payload, claimed_at: new Date().toISOString() }
+      const { data: prev } = await db.from('pg_card_fills').select('attempts').eq('conversation_id', c.conversation_id).maybeSingle()
+      await db.from('pg_card_fills').upsert({ ...claim, attempts: (prev?.attempts ?? 0) + 1 }, { onConflict: 'conversation_id' })
+      if (!Object.keys(payload).length) {
+        await db.from('pg_card_fills').update({ triggered_at: new Date().toISOString(), response: { skipped: 'nothing' } }).eq('conversation_id', c.conversation_id)
+        out.skipped++
+        continue
+      }
+      const r = await api('POST', `/public/workflows/${cc.workflow_id}/trigger`, {
+        contact: { id: String(c.contact_id) }, request_id: `src:${c.conversation_id}`, data: payload,
+      })
+      if (r.ok) {
+        await db.from('pg_card_fills').update({ triggered_at: new Date().toISOString(), response: r.data, error: null }).eq('conversation_id', c.conversation_id)
+        out.triggered++
+      } else {
+        const msg = `${r.status}: ${JSON.stringify(r.data).slice(0, 250)}`
+        const final = r.status === 404 || r.status === 422
+        await db.from('pg_card_fills').update({ error: msg, ...(final ? { attempts: 5 } : {}) }).eq('conversation_id', c.conversation_id)
+        out.errors.push(`${c.conversation_id}: ${msg}`)
+      }
+    } catch (e) {
+      out.errors.push(`${c.conversation_id}: ${(e as Error).message.slice(0, 200)}`)
+    }
+  }
+  return { ...out, errors: out.errors.slice(0, 3) }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method' }, 405)
   const expected = Deno.env.get('SYNC_KEY') ?? ''
@@ -483,7 +570,7 @@ Deno.serve(async (req) => {
   const stats: Record<string, unknown> = {}
   const problems: string[] = []
   const state = integ.state ?? {}
-  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries], ['marks', marks], ['assignees', (d: any, a: any) => assignees(d, a)]] as const) {
+  for (const [name, fn] of [['webhook', watchWebhook], ['dialog', dialogStage], ['inquiries', inquiries], ['marks', marks], ['assignees', (d: any, a: any) => assignees(d, a)], ['cards', cardFills]] as const) {
     try {
       stats[name] = await fn(db, api, cfg, state)
     } catch (e) {
