@@ -87,7 +87,9 @@ export function matchClicks(deals, clicks, { windowSec = WINDOW_SEC, skewSec = S
     const main = cands.reduce((a, c) => (ms(c.at) > ms(a.at) ? c : a))
     for (const c of cands.filter((x) => who(x) === who(main))) {
       free.delete(c.id)
-      links.push({ id: c.id, lead_id: Number(d.crm_id), match, gap_sec: Math.round((t - ms(c.at)) / 1000) })
+      // Обращение Polygram без сделки amo ('pg:<диалог>', 0076) — номера сделки нет, связь по crm_id.
+      const amo = /^\d+$/.test(String(d.crm_id))
+      links.push({ id: c.id, lead_id: amo ? Number(d.crm_id) : null, crm_id: String(d.crm_id), match, gap_sec: Math.round((t - ms(c.at)) / 1000) })
     }
     return main
   }

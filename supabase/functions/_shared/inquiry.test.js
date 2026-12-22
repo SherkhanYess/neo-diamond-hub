@@ -117,4 +117,13 @@ describe('шаблон сайта taena без кода', () => {
   it('обычный вопрос про кольцо — не сайт', () => {
     expect(parseInquiry('Здравствуйте, сколько стоит кольцо с бриллиантом?', 'whatsapp').kind).toBe('none')
   })
+  it('GEO: вход ge — из ответа ИИ на сайт и сразу в чат', () => {
+    const site = parseInquiry('Здравствуйте [N·ge-ОБ·m]', 'whatsapp')
+    expect(site.kind).toBe('site')
+    expect(site.entry).toBe('ge')
+    expect(site.utm).toMatchObject({ utm_source: 'geo', utm_medium: 'site', utm_campaign: 'model', utm_content: 'ge' })
+    const chat = parseInquiry('[N·ge]', 'whatsapp')
+    expect(chat.kind).toBe('profile')
+    expect(chat.utm).toMatchObject({ utm_source: 'geo', utm_medium: 'ai' })
+  })
 })

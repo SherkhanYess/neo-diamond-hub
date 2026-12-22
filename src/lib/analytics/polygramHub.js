@@ -220,7 +220,7 @@ export function cardPayload(b = {}) {
     conversation_id: blank(b.conversation_id),
     tag: blank(b.tag),
     actor: blank(b.actor),
-    card: { city: blank(b.city), qual_when: blank(b.qual_when), povod: blank(b.povod) },
+    card: { city: blank(b.city), qual_when: blank(b.qual_when), povod: blank(b.povod), otkuda: blank(b.otkuda) },
   }
 }
 

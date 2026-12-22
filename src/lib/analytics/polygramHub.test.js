@@ -168,7 +168,7 @@ import { cardPayload } from './polygramHub.js'
 describe('карточка из сценария Polygram', () => {
   it('пустые переменные — не заполнено, остальное как есть', () => {
     const r = cardPayload({ contact_id: 'cmxk9upu602840f32hbatophm', conversation_id: '$conversation.id', tag: 'Квалификация пройдена', actor: '$me.name', city: 'Алматы', qual_when: '', povod: '$contact.custom.povod' })
-    expect(r).toEqual({ contact_id: 'cmxk9upu602840f32hbatophm', conversation_id: null, tag: 'Квалификация пройдена', actor: null, card: { city: 'Алматы', qual_when: null, povod: null } })
+    expect(r).toEqual({ contact_id: 'cmxk9upu602840f32hbatophm', conversation_id: null, tag: 'Квалификация пройдена', actor: null, card: { city: 'Алматы', qual_when: null, povod: null, otkuda: null } })
   })
   it('без контакта или с чужим id — отказ', () => {
     expect(cardPayload({})).toBe(null)

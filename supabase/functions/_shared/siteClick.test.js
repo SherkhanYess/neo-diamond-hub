@@ -28,7 +28,7 @@ describe('склейка по времени', () => {
   it('один посетитель за 5 минут до сообщения на тот же номер — его клик', () => {
     const r = matchClicks([{ crm_id: '1', first_in: T(3), origin: KEL }], [click('a', 0)])
     expect(r.deals).toEqual([{ crm_id: '1', site_click_id: 'a', site_match: 'time', utm: click('a', 0).utm }])
-    expect(r.links).toEqual([{ id: 'a', lead_id: 1, match: 'time', gap_sec: 180 }])
+    expect(r.links).toEqual([{ id: 'a', lead_id: 1, crm_id: '1', match: 'time', gap_sec: 180 }])
   })
   it('другой номер, раньше окна или сильно после — не склеиваем', () => {
     const r = matchClicks(
@@ -53,7 +53,7 @@ describe('склейка по времени', () => {
       [{ crm_id: '1', first_in: T(2), origin: KEL, code: '[T·ib-ОБ·m]' }, { crm_id: '2', first_in: T(4), origin: KEL }],
       [click('a', 0)],
     )
-    expect(r.links).toEqual([{ id: 'a', lead_id: 1, match: 'code', gap_sec: 120 }])
+    expect(r.links).toEqual([{ id: 'a', lead_id: 1, crm_id: '1', match: 'code', gap_sec: 120 }])
     expect(r.deals).toEqual([])
   })
   it('один клик и две сделки без кода — достаётся первой по времени', () => {
@@ -63,5 +63,10 @@ describe('склейка по времени', () => {
   it('клик без разборного кода — всё равно сайт', () => {
     const r = matchClicks([{ crm_id: '1', first_in: T(1), origin: KEL }], [click('a', 0, { code: null, utm: null })])
     expect(r.deals[0].utm).toMatchObject({ utm_medium: 'site', utm_content: 'nk' })
+  })
+  it('обращение Polygram без сделки amo склеивается по времени, без номера сделки', () => {
+    const r = matchClicks([{ crm_id: 'pg:cmx1', first_in: T(3), origin: 'polygram.wa.77766708505' }], [click('a', 0)])
+    expect(r.links).toEqual([expect.objectContaining({ id: 'a', lead_id: null, crm_id: 'pg:cmx1', match: 'time' })])
+    expect(r.deals[0]).toMatchObject({ crm_id: 'pg:cmx1', site_match: 'time' })
   })
 })

@@ -433,6 +433,7 @@ async function matchSiteClicks(db: SupabaseClient) {
       .from('site_clicks')
       .select('id, at, showroom, code, utm, visitor_id, session_id')
       .is('lead_id', null)
+      .is('pg_conversation_id', null)
       .gte('at', new Date(Date.parse(since) - WINDOW_SEC * 1000).toISOString())
       .order('at')
       .range(a, b),
@@ -441,7 +442,7 @@ async function matchSiteClicks(db: SupabaseClient) {
   const all = await pages((a, b) =>
     db
       .from('deals')
-      .select('crm_id, contact_id, created_at, is_ignored, utm_source, utm_medium, site_click_id')
+      .select('crm_id, contact_id, created_at, is_ignored, utm_source, utm_medium, site_click_id, pg_conversation_id, first_in_at')
       .gte('created_at', since)
       .or('and(utm_source.eq.none,utm_medium.eq.whatsapp),utm_medium.eq.site')
       .order('crm_id')
@@ -456,7 +457,10 @@ async function matchSiteClicks(db: SupabaseClient) {
     const k = live.find((d: any) => d.contact_id === t.contact_id && Math.abs(Date.parse(d.created_at) - Date.parse(t.created_at)) <= 60000)
     if (k) twins.set(String(t.crm_id), String(k.crm_id))
   }
-  const ids = [...live.map((d: any) => Number(d.crm_id)), ...[...twins.keys()].map(Number)]
+  // Обращения Polygram без сделки amo ('pg:<диалог>', 0076): первое сообщение — first_in_at, шоурум — по каналу.
+  const pgLive = live.filter((d: any) => d.pg_conversation_id && d.first_in_at)
+  const pgConv = new Map<string, string>(pgLive.map((d: any) => [String(d.crm_id), d.pg_conversation_id]))
+  const ids = [...live.filter((d: any) => /^\d+$/.test(String(d.crm_id))).map((d: any) => Number(d.crm_id)), ...[...twins.keys()].map(Number)]
   const first = new Map<string, { at: string; origin: string }>()
   for (let i = 0; i < ids.length; i += 200) {
     const { data } = await db.from('crm_lead_first_in').select('lead_id, at, origin').in('lead_id', ids.slice(i, i + 200))
@@ -466,11 +470,26 @@ async function matchSiteClicks(db: SupabaseClient) {
       if (!f || e.at < f.at) first.set(k, { at: e.at, origin: e.origin })
     }
   }
+  for (let i = 0; i < pgLive.length; i += 200) {
+    const part = pgLive.slice(i, i + 200)
+    const { data } = await db.from('pg_conversations').select('conversation_id, channel_type, channel_name, channel_id').in('conversation_id', part.map((d: any) => d.pg_conversation_id))
+    const ch = new Map((data ?? []).map((c: any) => [c.conversation_id, c]))
+    for (const d of part) {
+      const c: any = ch.get(d.pg_conversation_id)
+      if (c) first.set(String(d.crm_id), { at: d.first_in_at, origin: originOf(c.channel_type, c.channel_name, c.channel_id) })
+    }
+  }
   const codes = new Map<string, string>()
-  const coded = live.filter((d: any) => d.utm_medium === 'site').map((d: any) => Number(d.crm_id))
+  const coded = live.filter((d: any) => d.utm_medium === 'site' && /^\d+$/.test(String(d.crm_id))).map((d: any) => Number(d.crm_id))
   if (coded.length) {
     const { data } = await db.from('crm_inquiries').select('lead_id, code').in('lead_id', coded).eq('kind', 'site')
     for (const q of data ?? []) codes.set(String(q.lead_id), q.code)
+  }
+  const pgCoded = pgLive.filter((d: any) => d.utm_medium === 'site').map((d: any) => d.pg_conversation_id)
+  if (pgCoded.length) {
+    const { data } = await db.from('crm_inquiries').select('pg_conversation_id, code').in('pg_conversation_id', pgCoded).eq('kind', 'site')
+    const back = new Map([...pgConv].map(([k, v]) => [v, k]))
+    for (const q of data ?? []) if (back.has(q.pg_conversation_id)) codes.set(back.get(q.pg_conversation_id)!, q.code)
   }
   // Сделка сайта без записи кода (намёк, ручная правка) в склейке не участвует.
   const input = live
@@ -483,7 +502,8 @@ async function matchSiteClicks(db: SupabaseClient) {
     }))
   const r = matchClicks(input, clicks)
   for (const l of r.links) {
-    const { error } = await db.from('site_clicks').update({ lead_id: l.lead_id, match: l.match, gap_sec: l.gap_sec }).eq('id', l.id).is('lead_id', null)
+    const link = l.lead_id ? { lead_id: l.lead_id } : { pg_conversation_id: pgConv.get(l.crm_id) ?? null }
+    const { error } = await db.from('site_clicks').update({ ...link, match: l.match, gap_sec: l.gap_sec }).eq('id', l.id).is('lead_id', null).is('pg_conversation_id', null)
     if (error) throw new Error(`site_clicks link: ${error.message}`)
   }
   let time = 0
