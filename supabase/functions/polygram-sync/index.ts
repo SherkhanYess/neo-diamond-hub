@@ -552,7 +552,69 @@ async function cardFills(db: SupabaseClient, api: Call, cfg: any, _state: any) {
       out.errors.push(`${c.conversation_id}: ${(e as Error).message.slice(0, 200)}`)
     }
   }
+  await siteFormCards(db, api, cc, convName, out)
   return { ...out, errors: out.errors.slice(0, 3) }
+}
+
+// Заявка с формы сайта (намёк, конструктор) создаёт сделку amo, а в Polygram появляется только чат с нашим
+// шаблоном — без источника. Телефон берём из контакта сделки amo, карточку заполняем тем же сценарием.
+async function siteFormCards(db: SupabaseClient, api: Call, cc: any, convName: Map<string, string>, out: any) {
+  const since = cc.forms_since ?? '2026-12-17T00:00:00Z'
+  const { data: leads } = await db
+    .from('deals')
+    .select('crm_id, created_at, converter_id, branch_id, utm_source, utm_medium, utm_campaign, utm_content')
+    .gte('created_at', since)
+    .eq('is_ignored', false)
+    .in('utm_medium', ['site', 'hint'])
+    .limit(200)
+  const amoTok = Deno.env.get('AMO_TOKEN')
+  if (!amoTok) return
+  const dom = Deno.env.get('AMO_DOMAIN') ?? 'neodiamondkz'
+  const amo = async (path: string) => {
+    const r = await fetch(`https://${dom}.amocrm.ru/api/v4/${path}`, { headers: { Authorization: `Bearer ${amoTok}` } })
+    return r.ok && r.status !== 204 ? await r.json() : null
+  }
+  const { data: brs } = await db.from('branches').select('id, name')
+  const cityOf = new Map((brs ?? []).map((b: any) => [b.id, b.name === 'ЖК Атлант' ? 'Астана' : b.name === 'Есентай Сити' ? 'Алматы' : null]))
+  for (const d of (leads ?? []).filter((x: any) => /^\d+$/.test(x.crm_id))) {
+    if (out.triggered + out.errors.length >= CARDS_PER_RUN) return
+    const key = `lead:${d.crm_id}`
+    const { data: chat } = await db.from('pg_conversations').select('conversation_id').eq('lead_id', Number(d.crm_id)).eq('started_by', 'customer').limit(1)
+    if (chat?.length) continue // клиент написал сам — карточку заполнит обычный путь
+    const { data: f } = await db.from('pg_card_fills').select('triggered_at, attempts, claimed_at').eq('conversation_id', key).maybeSingle()
+    if (f?.triggered_at || (f?.attempts ?? 0) >= 12 || (f && Date.now() - Date.parse(f.claimed_at) < 60 * 60e3)) continue
+    try {
+      const lead = await amo(`leads/${d.crm_id}?with=contacts`)
+      const cid = lead?._embedded?.contacts?.[0]?.id
+      const contact = cid ? await amo(`contacts/${cid}`) : null
+      const phone = (contact?.custom_fields_values ?? []).find((x: any) => x.field_code === 'PHONE')?.values?.[0]?.value
+      const digits = String(phone ?? '').replace(/\D/g, '')
+      const { data: hint } = await db.from('site_leads').select('type').eq('lead_id', Number(d.crm_id)).limit(1)
+      const converterName = d.converter_id ? convName.get(d.converter_id) ?? null : null
+      const base = cardFill({ channelType: 'WHATSAPP', converterName, utmSource: d.utm_source, utmMedium: d.utm_medium === 'hint' ? 'site' : d.utm_medium, utmCampaign: d.utm_campaign, utmContent: d.utm_content, entries: ENTRIES })
+      const payload: any = {
+        ...(base.konverter ? { konverter: base.konverter } : {}),
+        istochnik: hint?.length ? `Заявка с сайта (намёк): ${base.istochnik}` : `Заявка с формы на сайте: ${base.istochnik}`,
+        ...(cityOf.get(d.branch_id) ? { gorod: cityOf.get(d.branch_id) } : {}),
+      }
+      await db.from('pg_card_fills').upsert({ conversation_id: key, contact_id: null, payload, claimed_at: new Date().toISOString(), attempts: (f?.attempts ?? 0) + 1 }, { onConflict: 'conversation_id' })
+      if (digits.length < 10) {
+        await db.from('pg_card_fills').update({ error: 'нет телефона в amo', attempts: 12 }).eq('conversation_id', key)
+        continue
+      }
+      const r = await api('POST', `/public/workflows/${cc.workflow_id}/trigger`, { contact: { phone: digits }, request_id: `src:${key}`, data: payload })
+      if (r.ok) {
+        await db.from('pg_card_fills').update({ triggered_at: new Date().toISOString(), contact_id: r.data?.contact_id ?? null, response: r.data, error: null }).eq('conversation_id', key)
+        out.forms = (out.forms ?? 0) + 1
+        out.triggered++
+      } else {
+        // 404/422 — шаблон ещё не создал контакт в Polygram; повторим через час, до 12 раз.
+        await db.from('pg_card_fills').update({ error: `${r.status}: ${JSON.stringify(r.data).slice(0, 200)}` }).eq('conversation_id', key)
+      }
+    } catch (e) {
+      out.errors.push(`${key}: ${(e as Error).message.slice(0, 200)}`)
+    }
+  }
 }
 
 Deno.serve(async (req) => {
