@@ -387,6 +387,10 @@ async function marks(db: SupabaseClient, _api: Call, cfg: any, state: any) {
   out.relinked += relinked ?? 0
   const { data: carried } = await db.rpc('carry_superseded')
   out.carried = carried ?? 0
+  // Постоянные клиенты: обращение того, кто уже покупал (0074).
+  const { data: rep, error: rErr } = await db.rpc('refresh_repeat_clients')
+  if (rErr) throw new Error(`refresh_repeat_clients: ${rErr.message}`)
+  out.repeat_clients = rep ?? 0
   // Продажи: тег «Сделка успешна», сумма — из заказа Битрикса (0069).
   const { data: sales, error: sErr } = await db.rpc('sync_pg_sales')
   if (sErr) throw new Error(`sync_pg_sales: ${sErr.message}`)
