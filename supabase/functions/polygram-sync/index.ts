@@ -602,7 +602,12 @@ async function siteFormCards(db: SupabaseClient, api: Call, cc: any, convName: M
         await db.from('pg_card_fills').update({ error: 'нет телефона в amo', attempts: 12 }).eq('conversation_id', key)
         continue
       }
-      const r = await api('POST', `/public/workflows/${cc.workflow_id}/trigger`, { contact: { phone: digits }, request_id: `src:${key}`, data: payload })
+      let r = await api('POST', `/public/workflows/${cc.workflow_id}/trigger`, { contact: { phone: digits }, request_id: `src:${key}`, data: payload })
+      if (r.status === 409) {
+        // У номера несколько контактов (импорт + чат — Polygram их не склеивает): берём контакт со свежей перепиской.
+        const { data: pc } = await db.from('pg_conversations').select('contact_id').eq('phone', digits).not('contact_id', 'is', null).order('first_message_at', { ascending: false }).limit(1)
+        if (pc?.[0]?.contact_id) r = await api('POST', `/public/workflows/${cc.workflow_id}/trigger`, { contact: { id: String(pc[0].contact_id) }, request_id: `src:${key}`, data: payload })
+      }
       if (r.ok) {
         await db.from('pg_card_fills').update({ triggered_at: new Date().toISOString(), contact_id: r.data?.contact_id ?? null, response: r.data, error: null }).eq('conversation_id', key)
         out.forms = (out.forms ?? 0) + 1
