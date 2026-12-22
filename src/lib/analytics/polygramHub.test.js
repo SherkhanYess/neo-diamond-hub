@@ -102,6 +102,10 @@ describe('строка обращения из Polygram', () => {
     const d = inquiryDeal({ ...base, channel_type: 'INSTAGRAM', first_text: 'Здравствуйте, сколько стоит?' }, [], parseInquiry, brands)
     expect(d).toMatchObject({ utm_source: 'instagram', utm_medium: 'direct', crm_id: 'pg:' + base.conversation_id })
   })
+  it('реклама в Директ → профиль (instagram / direct), объявление сохраняется', () => {
+    const d = inquiryDeal({ ...base, channel_type: 'INSTAGRAM', ad_id: '120248300912260292' }, [], parseInquiry, brands)
+    expect(d).toMatchObject({ utm_source: 'instagram', utm_medium: 'direct', ad_id: '120248300912260292' })
+  })
   it('без кода → «Без источника / WhatsApp»', () => {
     const d = inquiryDeal({ ...base, first_text: 'Здравствуйте! Хочу подобрать подарок' }, [], parseInquiry, brands)
     expect(d).toMatchObject({ utm_source: 'none', utm_medium: 'whatsapp', ad_id: null })

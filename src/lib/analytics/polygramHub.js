@@ -106,8 +106,10 @@ export function chatStats(messages) {
  */
 export function inquiryDeal(conv, messages, parse, brands) {
   const text = conv.ad_id ? `Реклама WhatsApp (Polygram) · ad_id: ${conv.ad_id}` : conv.first_text ?? ''
-  // Директ (владелец 22.12.2026): обращения Instagram — тоже из Polygram, без кода → «Директ».
-  const r = parse(text, /instagram/i.test(conv.channel_type ?? '') ? 'direct' : 'whatsapp')
+  // Директ (владелец 22.12.2026): обращения Instagram — тоже из Polygram. Реклама в Директ — конвертер
+  // профиля, как было у сделок Директа amo (instagram / direct), а не «Реклама → WhatsApp».
+  const ig = /instagram/i.test(conv.channel_type ?? '')
+  const r = ig && conv.ad_id ? { ...parse('', 'direct'), adId: String(conv.ad_id), utm: { utm_source: 'instagram', utm_medium: 'direct', utm_term: String(conv.ad_id) } } : parse(ig ? conv.first_text ?? '' : text, ig ? 'direct' : 'whatsapp')
   const u = r.utm ?? {}
   return {
     crm_id: `pg:${conv.conversation_id}`,

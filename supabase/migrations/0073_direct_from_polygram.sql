@@ -41,10 +41,10 @@ begin
   on conflict (deal_id, stage_id) do update set entered_at = least(deal_stage_events.entered_at, excluded.entered_at)
    where excluded.entered_at < deal_stage_events.entered_at;
   get diagnostics k = row_count; n := n + k;
-  update deals p set sale_at = least(coalesce(p.sale_at, a.sale_at), a.sale_at), revenue = coalesce(nullif(p.revenue, 0), a.revenue)
+  update deals p set sale_at = least(coalesce(p.sale_at, a.sale_at), a.sale_at), revenue = coalesce(nullif(p.revenue, 0), a.revenue), prepay = coalesce(p.prepay, a.prepay)
     from deal_superseded s join deals a on a.crm_id = s.crm_id
    where p.crm_id = s.by_crm_id and a.sale_at is not null
-     and (p.sale_at is distinct from least(coalesce(p.sale_at, a.sale_at), a.sale_at) or coalesce(p.revenue, 0) = 0);
+     and (p.sale_at is distinct from least(coalesce(p.sale_at, a.sale_at), a.sale_at) or coalesce(p.revenue, 0) = 0 or (p.prepay is null and a.prepay is not null));
   get diagnostics k = row_count; n := n + k;
   return n;
 end $$;
