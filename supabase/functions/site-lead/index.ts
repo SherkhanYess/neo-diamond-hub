@@ -1,4 +1,7 @@
-// Edge Function: заявка с сайта без WhatsApp (намёк taena) → сделка amoCRM.
+// Edge Function: заявка с сайта без WhatsApp (намёк taena, формы) → хаб.
+// 0077 (владелец 23.12.2026: «перешли на Polygram, зачем в amo»): после integrations.polygram.config.cutover
+// сделка amo НЕ создаётся — заявка сохраняется в site_leads (телефон, метки, город), строку хаба заводит
+// polygram-sync (на диалог шаблона Polygram, если сайт его отправил). До cutover — прежний путь в amo (ниже).
 //
 // Сайт (Netlify-функция hint) шлёт POST с заголовком x-site-key (секрет SITE_LEAD_KEY).
 // Функция:
@@ -74,9 +77,30 @@ Deno.serve(async (req) => {
   const v = validate(body)
   if (!v.ok) return json(v, 400)
   const lead = v.lead
-  const source = 'taena'
+  const source = lead.source
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+
+  const { data: pgi } = await db.from('integrations').select('config').eq('key', 'polygram').single()
+  const cutover = pgi?.config?.cutover ? Date.parse(pgi.config.cutover) : NaN
+  if (Number.isFinite(cutover) && Date.now() >= cutover) {
+    const payload = {
+      utm: lead.utm, city: lead.city, city_label: lead.cityLabel, brand: lead.parsed.brand, name: lead.name, ring: lead.ring,
+      link: lead.link, size: lead.size, occasion: lead.occasion, timing: lead.timing, note: lead.note,
+    }
+    const { data: row, error } = await db
+      .from('site_leads')
+      .insert({ source, external_id: lead.externalId, type: lead.type, code: lead.parsed.code, phone: lead.phone, payload })
+      .select('id')
+      .single()
+    if (error) {
+      if (error.code !== '23505') return json({ ok: false, error: `db: ${error.message}` }, 500)
+      const { data: prev } = await db.from('site_leads').select('id, deal_crm_id').eq('source', source).eq('external_id', lead.externalId).single()
+      return json({ ok: true, site_lead_id: prev?.id, deal: prev?.deal_crm_id ?? null, duplicate: true })
+    }
+    console.log(JSON.stringify({ site_lead: row.id, type: lead.type, source, code: lead.parsed.code }))
+    return json({ ok: true, site_lead_id: row.id, duplicate: false })
+  }
 
   // Бронируем external_id до записи в amoCRM: два параллельных запроса не создадут две сделки.
   const { error: claimErr } = await db

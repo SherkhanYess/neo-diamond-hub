@@ -22,7 +22,15 @@ export const CITY = { almaty: 268607, astana: 268609 }
 export const OCCASION_PROPOSAL = 284327 // «Повод покупки: Предложение»
 
 /** Типы заявок, которые сайт может прислать сюда. */
-export const LEAD_TYPES = { hint: { label: 'Намёк', codeType: 'НМ' } }
+export const LEAD_TYPES = {
+  hint: { label: 'Намёк', codeType: 'НМ' },
+  // Формы сайта (конструктор, заявка на расчёт) — с 23.12.2026 тоже сюда, а не напрямую в amo (0077).
+  form: { label: 'Заявка с формы', codeType: 'ОБ' },
+}
+/** Откуда заявка: витрина taena/neodiamond.kz или конструктор con.neodiamond.kz. */
+export const SITE_SOURCES = ['taena', 'neodiamond', 'con']
+const CITY_RU = { 'алматы': 'almaty', 'астана': 'astana' }
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']
 
 /** Казахстанский номер → +7XXXXXXXXXX; иначе null. */
 export function normalizePhone(raw) {
@@ -57,11 +65,18 @@ export function validate(body) {
   const externalId = clip(b.hint_id ?? b.external_id, 100)
   if (!externalId) return { ok: false, error: 'hint_id required' }
 
+  const source = SITE_SOURCES.includes(String(b.source ?? '')) ? String(b.source) : 'taena'
   let parsed = parseInquiry(String(b.code ?? ''), null)
-  if (parsed.kind !== 'site' || parsed.type !== type) {
-    parsed = parseInquiry(`[T·dd-${LEAD_TYPES[type].codeType}·o]`, null)
+  if (parsed.kind !== 'site' || (type === 'hint' && parsed.type !== type)) {
+    // Без кода: бренд — по сайту (конструктор и neodiamond.kz — Neo Diamond, N).
+    parsed = parseInquiry(`[${source === 'taena' ? 'T' : 'N'}·dd-${LEAD_TYPES[type].codeType}·o]`, null)
   }
-  const city = CITY[String(b.city ?? '').toLowerCase()] ? String(b.city).toLowerCase() : null
+  // Метки визита формы (без кода) — как писала форма в amo; иначе метки из кода.
+  const rawUtm = b.utm && typeof b.utm === 'object' ? b.utm : {}
+  const formUtm = Object.fromEntries(UTM_KEYS.map((k) => [k, clip(rawUtm[k], 120)]).filter(([, v]) => v))
+  const utm = type === 'form' && !String(b.code ?? '').trim() && formUtm.utm_source ? { utm_medium: 'site', ...formUtm } : parsed.utm
+  const c = String(b.city ?? '').trim().toLowerCase()
+  const city = CITY[c] ? c : CITY_RU[c] ?? null
   let link = clip(b.link, 500)
   if (link && !/^https:\/\//.test(link)) link = null
   return {
@@ -75,7 +90,13 @@ export function validate(body) {
       link,
       size: clip(b.size, 20),
       city,
+      cityLabel: clip(b.city, 40),
       parsed,
+      utm,
+      source,
+      occasion: clip(b.occasion, 60),
+      timing: clip(b.timing, 60),
+      note: clip(b.note, 1500),
     },
   }
 }

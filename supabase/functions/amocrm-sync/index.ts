@@ -570,6 +570,14 @@ async function sendCapi(db: SupabaseClient, cfg: Cfg) {
       const r = dialogStageRow(c, msgs.filter((m) => own.has(Number(m.lead_id))))
       if (r) rows.push(r)
     }
+    // Строки Polygram без сделки amo (0077): переписка — pg_messages, линия — по каналу.
+    const { data: pc, error: pErr } = await db.rpc('capi_pg_dialog_candidates', { p_since: since })
+    if (pErr) throw new Error(`capi pg dialog candidates: ${pErr.message}`)
+    for (const c of pc ?? []) {
+      const { data: pm } = await db.from('pg_messages').select('at, dir').eq('conversation_id', c.conversation_id).order('at').order('message_id').limit(2000)
+      const r = dialogStageRow({ ...c, is_reload: false }, pm ?? [])
+      if (r) rows.push(r)
+    }
   }
   const skip: Record<string, number> = {}
   const batches = new Map<string, { row: any; event: any }[]>()
@@ -781,7 +789,7 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
   const key = Deno.env.get('POLYGRAM_API_KEY')
   if (!key) return { error: 'no POLYGRAM_API_KEY' }
   const pg = polygramApi(key)
-  const out = { linked: 0, not_found: 0, skipped: 0, created: 0, hub_dry: 0, planned: 0, written: 0, messages: 0, errors: [] as string[] }
+  const out: any = { linked: 0, not_found: 0, skipped: 0, created: 0, hub_dry: 0, planned: 0, written: 0, messages: 0, errors: [] as string[] }
   const old = new Date(Date.now() - 60 * 86400e3).toISOString()
   // Переписку обращений без сделки amo не удаляем — по ней считаются диалоги (0070).
   const { error: cleanErr } = await db.rpc('clean_pg_messages')
@@ -821,6 +829,15 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
         phone: c.phone || String(info?.contact?.external_id ?? '').replace(/\D/g, '') || null,
         first_message_at: c.first_message_at ?? info?.first_message_at ?? null,
         match_attempts: c.match_attempts + 1,
+      }
+      // 0077 (владелец 23.12.2026: «2×2»): после cutover диалог к amo не привязываем и сделку amo не создаём —
+      // обращение заводит polygram-sync строкой 'pg:<диалог>'.
+      const cut = pc.cutover ? Date.parse(pc.cutover) : NaN
+      const firstAt = Date.parse(upd.first_message_at ?? c.received_at ?? '')
+      if (String(ch).toUpperCase() === 'WHATSAPP' && Number.isFinite(cut) && firstAt >= cut) {
+        await db.from('pg_conversations').update({ ...upd, match_how: 'polygram' }).eq('conversation_id', c.conversation_id)
+        out.polygram = (out.polygram ?? 0) + 1
+        continue
       }
       if (String(ch).toUpperCase() !== 'WHATSAPP') {
         // Директ и Telegram: переписку amoCRM ведёт своя интеграция — сообщения отсюда не берём.
@@ -955,7 +972,7 @@ async function syncPolygram(db: SupabaseClient, get: ReturnType<typeof amoClient
     const done: string[] = []
     for (const m of msgs) {
       const c: any = byId.get(m.conversation_id)
-      if (!c || (!c.lead_id && !['skip_channel', 'not_found'].includes(c.match_how))) continue // ещё ищем сделку
+      if (!c || (!c.lead_id && !['skip_channel', 'not_found', 'polygram'].includes(c.match_how))) continue // ещё ищем сделку
       done.push(m.message_id)
       if (!c.lead_id) continue
       rows.push({ id: `pg:${m.message_id}`, lead_id: c.lead_id, at: m.at, dir: m.dir, origin: originOf(c.channel_type, c.channel_name, c.channel_id), bot: m.dir === 'out' ? !!m.bot : null })

@@ -179,7 +179,7 @@ async function dialogStage(db: SupabaseClient, api: Call, cfg: any, _state: any)
 // Диалог WhatsApp, начатый клиентом, у которого amocrm-sync не нашёл сделку (not_found), — своё обращение
 // 'pg:<диалог>' с источником из Polygram. Появилась сделка amo у этого номера — строка Polygram не считается.
 const BRANDS = { neodiamond: '20000000-0000-0000-0000-000000000001', taena: '20000000-0000-0000-0000-000000000002' }
-async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) {
+async function inquiries(db: SupabaseClient, api: Call, cfg: any, _state: any) {
   const ic = cfg.inquiries
   if (!ic?.enabled || !ic.since) return null
   const out: any = { created: 0, codes: 0, stats: 0, twins: 0, errors: [] as string[] }
@@ -196,7 +196,8 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
     .ilike('channel_type', channel)
     .gte('received_at', since)
     .limit(200)
-  const [wa, ig] = await Promise.all([q('whatsapp', ['not_found'], ic.since), ic.direct_since ? q('instagram', ['skip_channel'], ic.direct_since) : Promise.resolve({ data: [], error: null })])
+  // 'polygram' — диалог после cutover (0077): к amo не привязывался, строка хаба — единственная.
+  const [wa, ig] = await Promise.all([q('whatsapp', ['not_found', 'polygram'], ic.since), ic.direct_since ? q('instagram', ['skip_channel'], ic.direct_since) : Promise.resolve({ data: [], error: null })])
   const convs = [...(wa.data ?? []), ...(ig.data ?? [])]
   const error = wa.error ?? ig.error
   if (error) throw new Error(`pg_conversations: ${error.message}`)
@@ -211,6 +212,12 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
       if (/instagram/i.test(c.channel_type ?? '') && Date.parse(c.first_message_at ?? c.received_at) < Date.parse(ic.direct_since)) continue
       const { data: msgs } = await db.from('pg_messages').select('at, dir, bot').eq('conversation_id', c.conversation_id).order('at').limit(2000)
       const { inquiry, ...deal } = inquiryDeal(c, msgs ?? [], parseInquiry, BRANDS) as any
+      // После cutover: новый ли клиент — по прошлым диалогам и сделкам человека (как «первая сделка контакта» в amo).
+      if (c.match_how === 'polygram' || (cfg.cutover && Date.parse(c.first_message_at ?? '') >= Date.parse(cfg.cutover))) {
+        const { data: isNew, error: uErr } = await db.rpc('pg_conv_is_new', { p_conv: c.conversation_id })
+        if (uErr) throw new Error(`pg_conv_is_new: ${uErr.message}`)
+        deal.is_unique = isNew !== false
+      }
       const { error: e } = await db.from('deals').insert(deal)
       if (e) throw new Error(`deals: ${e.message}`)
       out.created++
@@ -258,6 +265,92 @@ async function inquiries(db: SupabaseClient, _api: Call, cfg: any, _state: any) 
     if (changed) {
       await db.from('deals').update(st).eq('id', r.id)
       out.stats++
+    }
+  }
+  out.site = await siteRows(db, api, cfg)
+  return { ...out, errors: out.errors.slice(0, 3) }
+}
+
+// Заявка с сайта после cutover (0077): сделку amo не создаём. site_leads → строка хаба: 'pg:<диалог>', если сайт
+// успел отправить клиенту шаблон через Polygram (тот же человек — этапы и карточка лягут на неё), иначе 'site:<id>'.
+async function siteRows(db: SupabaseClient, api: Call, cfg: any) {
+  if (!cfg.cutover) return null
+  const { data: leads, error } = await db
+    .from('site_leads')
+    .select('id, source, type, code, phone, payload, created_at')
+    .gte('created_at', cfg.cutover)
+    .is('deal_crm_id', null)
+    .is('lead_id', null)
+    .not('phone', 'is', null)
+    .order('created_at')
+    .limit(50)
+  if (error) throw new Error(`site_leads: ${error.message}`)
+  const out = { created: 0, waiting: 0, errors: [] as string[] }
+  for (const l of leads ?? []) {
+    try {
+      const digits = String(l.phone).replace(/\D/g, '')
+      const t = Date.parse(l.created_at)
+      const { data: cs } = await db
+        .from('pg_conversations')
+        .select('*')
+        .eq('phone', digits)
+        .eq('started_by', 'business')
+        .gte('first_message_at', new Date(t - 10 * 60e3).toISOString())
+        .lte('first_message_at', new Date(t + 2 * 3600e3).toISOString())
+        .order('first_message_at')
+        .limit(1)
+      const conv = cs?.[0] ?? null
+      if (!conv && Date.now() - t < 60 * 60e3) {
+        out.waiting++
+        continue
+      }
+      const u = l.payload?.utm ?? {}
+      let isUnique = true
+      if (conv) {
+        const { data } = await db.rpc('pg_conv_is_new', { p_conv: conv.conversation_id })
+        isUnique = data !== false
+      } else {
+        const { data } = await db.from('deals').select('crm_id').eq('wa_phone', digits).lt('created_at', l.created_at).limit(1)
+        isUnique = !data?.length
+      }
+      const branch = l.payload?.city === 'astana' ? 'ЖК Атлант' : l.payload?.city === 'almaty' ? 'Есентай Сити' : null
+      const { data: br } = branch ? await db.from('branches').select('id').eq('name', branch).limit(1) : { data: null }
+      const deal: any = {
+        crm_id: conv ? `pg:${conv.conversation_id}` : `site:${l.id}`,
+        pg_conversation_id: conv?.conversation_id ?? null,
+        pg_contact_id: conv?.contact_id ?? null,
+        brand_id: l.payload?.brand === 'taena' ? BRANDS.taena : BRANDS.neodiamond,
+        created_at: l.created_at,
+        utm_source: u.utm_source ?? null, utm_medium: u.utm_medium ?? null, utm_campaign: u.utm_campaign ?? null,
+        utm_content: u.utm_content ?? null, utm_term: u.utm_term ?? null,
+        wa_phone: digits, is_repeat: false, is_unique: isUnique, is_ignored: false,
+        ...(br?.[0]?.id ? { branch_id: br[0].id } : {}),
+      }
+      const { error: e } = await db.from('deals').upsert(deal, { onConflict: 'crm_id', ignoreDuplicates: true })
+      if (e) throw new Error(`deals: ${e.message}`)
+      await db.from('site_leads').update({ deal_crm_id: deal.crm_id }).eq('id', l.id)
+      if (conv && l.code) {
+        const q = parseInquiry(l.code, null)
+        await db.from('crm_inquiries').upsert(
+          { pg_conversation_id: conv.conversation_id, lead_id: null, at: l.created_at, channel: 'site', kind: q.kind, code: q.code, brand: q.brand, entry: q.entry, type: q.type, page: q.page, utm: q.utm ?? u },
+          { onConflict: 'pg_conversation_id', ignoreDuplicates: true },
+        )
+      }
+      // Карточка Polygram: источник заявки — тем же сценарием, что у обращений.
+      if (conv?.contact_id && cfg.cards?.workflow_id) {
+        const { data: row } = await db.from('deals').select('converter_id').eq('crm_id', deal.crm_id).maybeSingle()
+        const { data: cv } = row?.converter_id ? await db.from('converters').select('name').eq('id', row.converter_id).maybeSingle() : { data: null }
+        const base = cardFill({ channelType: 'WHATSAPP', channelName: conv.channel_name, channelId: conv.channel_id, converterName: cv?.name ?? null,
+          utmSource: deal.utm_source, utmMedium: deal.utm_medium, utmCampaign: deal.utm_campaign, utmContent: deal.utm_content, entries: ENTRIES })
+        const payload = { ...base, istochnik: `${l.type === 'hint' ? 'Заявка с сайта (намёк)' : 'Заявка с формы на сайте'}: ${base.istochnik}` }
+        const key = `lead:site:${l.id}`
+        await db.from('pg_card_fills').upsert({ conversation_id: key, contact_id: conv.contact_id, payload, claimed_at: new Date().toISOString(), attempts: 1 }, { onConflict: 'conversation_id' })
+        const r = await api('POST', `/public/workflows/${cfg.cards.workflow_id}/trigger`, { contact: { id: String(conv.contact_id) }, request_id: `src:${key}`, data: payload })
+        await db.from('pg_card_fills').update(r.ok ? { triggered_at: new Date().toISOString(), response: r.data } : { error: `${r.status}: ${JSON.stringify(r.data).slice(0, 200)}` }).eq('conversation_id', key)
+      }
+      out.created++
+    } catch (e) {
+      out.errors.push(`${l.id}: ${(e as Error).message.slice(0, 200)}`)
     }
   }
   return { ...out, errors: out.errors.slice(0, 3) }
